@@ -101,6 +101,8 @@ export class VoiceAgentRuntime {
   #playingReport = null;
   #frontTurn = null;
   #voiceSessionId = null;
+  #retiredSessionId = null;
+  #sessionPending = null;
   #taskWorkspace = null;
   #taskWorkspacePending = null;
   #guidedAgents = new WeakSet();
@@ -195,10 +197,14 @@ export class VoiceAgentRuntime {
     });
 
     if (typeof this.#ctx.on === 'function') {
-      const onEvent = (session, event) => this.#onSessionEvent(session, event);
-      const dispose = this.#ctx.on('session/event', onEvent);
-      if (typeof dispose !== 'function') this.#unsubscribe.push(() => this.#ctx.off?.('session/event', onEvent));
-      if (typeof dispose === 'function') this.#unsubscribe.push(dispose);
+      const subscribe = (type, listener) => {
+        const dispose = this.#ctx.on(type, listener);
+        this.#unsubscribe.push(typeof dispose === 'function' ? dispose : () => this.#ctx.off?.(type, listener));
+      };
+      subscribe('session/event', (session, event) => this.#onSessionEvent(session, event));
+      // DSH dispatches inside the workspace write queue. Never return a promise
+      // that waits on creating or attaching another session from this listener.
+      subscribe('workspace/session-archived', event => { this.#onArchive(event?.sessionId); });
     }
     void this.#tasks.restore();
     this.#host.log.write('background-sessions-ready', { version: 5 });
@@ -214,6 +220,7 @@ export class VoiceAgentRuntime {
   #onOverlayReady() {
     this.#overlayConnected = true;
     this.#host.log.write('controller-ready', { overlayWindow: this.#host.capabilities().overlayWindow });
+    this.#checkArchive();
     void this.#prepareTaskWorkspace();
     for (const kind of ['speechToText', 'textToSpeech']) {
       try {
@@ -1033,6 +1040,7 @@ export class VoiceAgentRuntime {
 
   async #sendHistory() {
     if (!this.#chatEnabled) return;
+    this.#checkArchive();
     const revision = ++this.#historyRevision;
     // Import only completed exchanges from the selected voice session.
     if (!this.#loadedHistory && this.#voiceSessionId) {
@@ -1040,6 +1048,7 @@ export class VoiceAgentRuntime {
         const id = this.#voiceSessionId;
         const agent = this.#ctx.get?.('agents')?.get?.(id)
           ?? (await this.#ctx.get?.('sessionController')?.resolveAgent?.(id))?.agent;
+        this.#checkArchive();
         if (this.#disposed || revision !== this.#historyRevision || id !== this.#voiceSessionId) return;
         const events = agent?.session?.ownEvents?.();
         if (events) {
@@ -1090,6 +1099,7 @@ export class VoiceAgentRuntime {
 
   #acceptText(input) {
     if (!this.#chatEnabled || typeof input !== 'string' || !input.trim() || input.length > 4000) return;
+    this.#checkArchive();
     const command = this.#classify(input);
     if (command.kind === 'control') {
       this.#pendingWake = false;
@@ -1344,6 +1354,7 @@ export class VoiceAgentRuntime {
   }
 
   async #submitCommand(text, epoch, reasoningEffort) {
+    this.#checkArchive();
     const intent = taskIntent(text);
     if (intent) return this.#taskCommand(intent, epoch, reasoningEffort);
     let sessionId;
@@ -1361,6 +1372,10 @@ export class VoiceAgentRuntime {
     }
     if (this.#disposed || this.#host.machine.epoch !== epoch) return;
     if (this.#host.machine.state !== VoiceState.THINKING) return;
+    if (sessionId !== this.#voiceSessionId || this.#isArchived(sessionId)) {
+      this.#checkArchive();
+      return this.#submitCommand(text, epoch, reasoningEffort);
+    }
     const messageId = randomUUID();
     const run = {
       sessionId, epoch, turn: null, reply: '', messageId, text, reasoningEffort,
@@ -1370,7 +1385,11 @@ export class VoiceAgentRuntime {
     const isCurrent = () => !this.#disposed && this.#host.machine.epoch === epoch && this.#activeRun === run;
     try {
       await this.#host.agentBridge().submit(sessionId, text, {
-        delivery: 'followup', messageId, reasoningEffort, isCurrent,
+        delivery: 'followup', messageId, reasoningEffort,
+        isCurrent: () => {
+          if (isCurrent()) this.#checkArchive();
+          return isCurrent();
+        },
         onSubmitting: () => { run.submitted = true; },
         onEffortFallback: ({ requested, effective }) => {
           if (!isCurrent()) return;
@@ -1389,13 +1408,70 @@ export class VoiceAgentRuntime {
     }
   }
 
-  async #ensureSession() {
+  #isArchived(id) {
+    if (!id) return false;
+    if (id === this.#retiredSessionId) return true;
+    try {
+      return this.#ctx.get?.('workspaceRegistry')?.archivedSessionIds?.includes(id) === true;
+    } catch {
+      // Registry initialization can finish after plugin attachment.
+      return false;
+    }
+  }
+
+  #checkArchive() {
+    if (!this.#disposed && this.#isArchived(this.#voiceSessionId)) this.#onArchive(this.#voiceSessionId);
+  }
+
+  #onArchive(id) {
+    if (this.#disposed || !id || id !== this.#voiceSessionId) return;
+    this.#retiredSessionId = id;
+    this.#voiceSessionId = null;
+    this.#frontTurn = null;
+    this.#historyRevision++;
+    this.#loadedHistory = false;
+    this.#host.log.write('voice-session-archived', { sessionIdSuffix: id.slice(-8) });
+    const run = this.#activeRun;
+    if (run?.sessionId === id) {
+      this.#activeRun = null;
+      this.#progress(run, false);
+      if (run.submitted) {
+        // DSH stops the old turn. Its terminal event may never reach us.
+        // Do not replay it or cancel unrelated messages in the old inbox.
+        this.#chatMessage('notice', '主任务已归档，上一条指令已停止。', 'status');
+        if (this.#typed?.epoch === run.epoch) this.#finishText(run.epoch);
+        else this.#host.machine.dispatch({ type: VoiceEvent.TURN_FINISHED, epoch: run.epoch, reason: 'session-archived' });
+      } else {
+        // Only the pre-submission model lookup had started.
+        void this.#submitCommand(run.text, run.epoch, run.reasoningEffort);
+      }
+    }
+    void this.#ensureSession().catch(error => {
+      if (this.#disposed) return;
+      this.#host.log.write('voice-session-replacement-failed', { code: error?.code ?? 'UNKNOWN' });
+      this.#chatMessage('notice', '新主任务创建失败，下次发送时会重试。', 'status');
+    });
+  }
+
+  #ensureSession() {
+    // An archive callback, a cold start and a new command can overlap.
+    if (!this.#sessionPending) {
+      this.#sessionPending = Promise.resolve().then(() => this.#openSession()).finally(() => {
+        this.#sessionPending = null;
+      });
+    }
+    return this.#sessionPending;
+  }
+
+  async #openSession() {
     const agents = this.#ctx.get?.('agents');
     const controller = this.#ctx.get?.('sessionController');
-    const stored = this.#readStoredSession();
     const workspaceDirectory = this.#host.config.agent.workspaceDirectory;
     const workspace = await this.#prepareTaskWorkspace();
-    if (stored) {
+    if (this.#disposed) return;
+    this.#checkArchive();
+    const stored = this.#voiceSessionId ?? this.#readStoredSession();
+    if (stored && !this.#isArchived(stored)) {
       let agent = agents?.get?.(stored);
       if (!agent && typeof controller?.resolveAgent === 'function') {
         try {
@@ -1405,20 +1481,27 @@ export class VoiceAgentRuntime {
           this.#host.log.write('session-resume-failed', { code: error?.code ?? 'UNKNOWN', message: String(error?.message ?? error).slice(0, 300) });
         }
       }
-      if (agent) {
+      if (agent && !this.#disposed && !this.#isArchived(stored)) {
         await this.#ensureFullAccess(stored, agent);
-        await this.#attachSessionToWorkspace(workspace, stored);
-        this.#voiceSessionId = stored;
-        this.#installDualTrackGuidance(agent);
-        return stored;
+        if (!this.#disposed && !this.#isArchived(stored)) await this.#attachSessionToWorkspace(workspace, stored);
+        if (!this.#disposed && !this.#isArchived(stored)) {
+          this.#voiceSessionId = stored;
+          this.#installDualTrackGuidance(agent);
+          return stored;
+        }
       }
-      this.#host.log.write('session-stored-unavailable');
+      if (!agent) this.#host.log.write('session-stored-unavailable');
     }
 
+    if (this.#disposed) return;
+    this.#checkArchive();
     const sessionId = await this.#host.agentBridge().createSession(
       workspace ? { workspaceId: workspace.id } : { cwd: workspaceDirectory },
     );
+    if (this.#disposed) return;
+    if (this.#isArchived(sessionId)) throw new AdapterError('SESSION_ARCHIVED', '新建的主任务已被归档。');
     const agent = await this.#waitForAgent(sessionId);
+    if (this.#disposed) return;
     if (typeof controller?.rename === 'function') {
       try {
         await controller.rename({ sessionId, title: this.#host.config.agent.sessionTitle });
@@ -1426,12 +1509,20 @@ export class VoiceAgentRuntime {
         this.#host.log.write('session-rename-failed', { message: String(error?.message ?? error).slice(0, 300) });
       }
     }
+    if (this.#disposed) return;
     this.#writeStoredSession(sessionId);
     this.#host.log.write('session-created', { sessionIdSuffix: sessionId.slice(-8) });
     await this.#ensureFullAccess(sessionId, agent);
+    if (this.#disposed) return;
     await this.#attachSessionToWorkspace(workspace, sessionId);
+    if (this.#disposed) return;
+    if (this.#isArchived(sessionId)) throw new AdapterError('SESSION_ARCHIVED', '新建的主任务已被归档。');
     this.#voiceSessionId = sessionId;
     this.#installDualTrackGuidance(agent);
+    if (this.#retiredSessionId) {
+      this.#retiredSessionId = null;
+      this.#chatMessage('notice', `已新建“${this.#host.config.agent.sessionTitle}”，可以继续对话。`, 'status');
+    }
     return sessionId;
   }
 
@@ -1616,6 +1707,7 @@ export class VoiceAgentRuntime {
     if (this.#disposed || !event || typeof event.type !== 'string') return;
     const sessionId = sessionIdentity(session);
     if (!sessionId) return;
+    if (sessionId === this.#voiceSessionId && event.type === 'turn/end') this.#checkArchive();
     if (sessionId !== this.#voiceSessionId) {
       this.#tasks.observe(sessionId, event);
       return;
