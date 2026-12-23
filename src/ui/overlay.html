@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>浮声 · DSH Voice Agent · 悬浮窗</title>
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./overlay.css">
+</head>
+<body>
+  <main class="preview-shell">
+    <header class="preview-heading">
+      <p class="preview-eyebrow">DSH VOICE AGENT · UI PROTOTYPE</p>
+      <h1>一条会“听”的悬浮条</h1>
+      <p>这是可交互的静态原型。它不访问麦克风、不连接 DSH，也不会真正置顶。</p>
+    </header>
+
+    <section class="preview-stage" id="previewStage" aria-label="悬浮条拖动预览区域">
+      <section class="voice-bar is-collapsed" id="voiceBar" data-state="idle" aria-label="浮声 · DSH Voice Agent">
+        <div class="voice-bar__surface" aria-hidden="true"></div>
+        <div class="voice-bar__panel" id="voicePanel" inert>
+          <div class="voice-bar__drag" id="dragHandle" tabindex="0" role="group" aria-label="拖动悬浮条">
+            <span class="grip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <span class="voice-bar__copy" aria-live="polite" aria-atomic="true">
+              <span class="voice-bar__label" id="stateLabel">待唤醒</span>
+              <span class="voice-bar__hint" id="stateHint">说唤醒词开始</span>
+            </span>
+            <button class="voice-bar__wave" id="waveButton" type="button" aria-controls="chatPanel" aria-expanded="false" aria-label="打开聊天" title="打开聊天">
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            </button>
+          </div>
+          <div class="voice-bar__actions">
+            <button class="bar-button bar-button--primary" id="primaryButton" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <g class="mic"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></g>
+                <path class="check" d="m5 12 5 5L20 7"/>
+                <rect class="stop" x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/>
+              </svg>
+              <span>开始聆听</span>
+            </button>
+            <button class="bar-button bar-button--interrupt" id="interruptButton" type="button" disabled>打断</button>
+            <button class="bar-button bar-button--quiet" id="dismissButton" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13.3A9.1 9.1 0 0 1 10.7 3a9.1 9.1 0 1 0 10.3 10.3Z"/></svg>
+              退下
+            </button>
+            <button class="bar-button bar-settings" id="settingsButton" type="button" aria-controls="settingsPanel" aria-expanded="false" aria-label="悬浮窗设置" title="悬浮窗设置">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m5 0h8M3 17h9m5 0h4"/><circle cx="10.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <button class="voice-bar__avatar" id="avatarFrame" type="button"
+                aria-expanded="false" aria-controls="voicePanel" aria-label="展开语音助手"
+                aria-keyshortcuts="Shift+Enter" title="点击展开，右键更换头像">
+          <svg class="whale" viewBox="0 0 64 64" aria-hidden="true">
+            <g class="whale__float">
+              <path d="M26 19q-1-8-7-6c-4 2-1 6 1 4q3-2 6 2m2-1q1-8 6-7c4 1 3 6 0 5q-3-1-6 2" fill="#76c9ff"/>
+              <path d="M9 34c1-10 9-15 19-14 13 0 13 12 20 11-2-6 2-11 8-11 1 4 0 7-2 9 4-1 7 2 7 5-3 2-7 2-10 1-3 11-12 16-24 16C16 51 7 45 9 34Z" fill="#59b4fa"/>
+              <path d="M9 38c8 6 17 5 24 2 7-3 11-2 15 0-5 8-13 11-21 11-10 0-17-5-18-13Z" fill="#fff"/>
+              <path d="M30 37q9-4 14 6-11 3-14-6" fill="#3399eb"/>
+              <ellipse cx="16.5" cy="37" rx="3" ry="1.6" fill="#ffb7bb"/>
+              <circle cx="20" cy="33" r="2.35" fill="#134e79"/>
+              <circle cx="20.6" cy="32.3" r=".78" fill="white"/>
+              <path d="M15 28q2-3 6-4" stroke="white" stroke-opacity=".7" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+            </g>
+          </svg>
+          <img class="voice-bar__avatar-image" id="avatarImage" alt="" hidden
+               width="96" height="96" draggable="false">
+          <span class="status-dot" aria-hidden="true"></span>
+        </button>
+        <section class="sheet chat" id="chatPanel" aria-label="聊天记录" hidden>
+          <header><strong>浮声 · DSH Voice Agent</strong><small id="chatState"></small></header>
+          <div class="chat-log" id="chatLog" role="log" aria-label="消息" tabindex="0"></div>
+          <form id="chatForm">
+            <textarea id="chatInput" rows="2" maxlength="4000" aria-label="输入消息" placeholder="输入消息，或用语音和我聊聊" spellcheck="false"></textarea>
+            <div class="chat-footer">
+              <small id="chatHint" role="status">Enter 发送 · Shift + Enter 换行</small>
+              <button type="submit" id="chatSend" disabled>发送</button>
+            </div>
+          </form>
+        </section>
+        <section class="sheet settings" id="settingsPanel" aria-label="悬浮窗设置" hidden>
+          <header>
+            <strong>悬浮窗设置</strong>
+            <small id="themeNote" role="status">仅保存在本机</small>
+            <div id="themePicker" role="radiogroup" aria-label="界面主题">
+              <label for="themeLight">
+                <input type="radio" id="themeLight" name="theme" value="light" checked>
+                <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>浅色</span>
+              </label>
+              <label for="themeDark">
+                <input type="radio" id="themeDark" name="theme" value="dark">
+                <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></svg>深色</span>
+              </label>
+            </div>
+          </header>
+          <div class="settings-tabs" role="tablist" aria-label="设置分类">
+            <button type="button" role="tab" id="generalTab" aria-selected="true" aria-controls="generalPanel">常规</button>
+            <button type="button" role="tab" id="playbackTab" aria-selected="false" aria-controls="playbackPanel" tabindex="-1">播报与对话</button>
+            <button type="button" role="tab" id="controlsTab" aria-selected="false" aria-controls="phraseForm" tabindex="-1">语音控制词</button>
+          </div>
+          <div id="generalPanel" role="tabpanel" aria-labelledby="generalTab">
+            <div class="avatar-heading">
+              <strong>悬浮头像</strong>
+              <small id="avatarNote" role="status">鼠标移入悬浮窗时播放</small>
+              <button type="button" id="defaultAvatar" aria-pressed="true">默认鲸鱼</button>
+              <button type="button" id="customAvatar" hidden>我的头像</button>
+              <button type="button" id="uploadAvatar" title="选择 3 MB 以内的图片">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3m-4 4 4-4 4 4M3 12v3q0 2 2 2h10q2 0 2-2v-3"/></svg>上传图片
+              </button>
+            </div>
+            <div class="preference-row">
+              <label for="chatEnabled">
+                <span>波纹聊天框<small>点击波纹查看或发送消息</small></span>
+                <input type="checkbox" role="switch" id="chatEnabled" checked>
+              </label>
+              <label for="voiceRepliesEnabled">
+                <span>语音回复<small id="replyHint">朗读回复和唤醒、退下提示</small></span>
+                <input type="checkbox" role="switch" id="voiceRepliesEnabled" checked>
+              </label>
+            </div>
+          </div>
+          <div id="playbackPanel" role="tabpanel" aria-labelledby="playbackTab" hidden>
+            <div class="playback-heading">
+              <strong>语音播报模型</strong>
+              <small id="playbackHint">用于语音回复、唤醒与退下提示</small>
+            </div>
+            <div id="ttsProvider" role="radiogroup" aria-label="语音播报模型">
+              <label for="ttsLocal">
+                <input type="radio" id="ttsLocal" name="ttsProvider" value="local">
+                <span>本地 Matcha<small>离线 · 中英文</small></span>
+              </label>
+              <label for="ttsQwen">
+                <input type="radio" id="ttsQwen" name="ttsProvider" value="qwen">
+                <span>千问实时语音<small>百炼 · 北京地域</small></span>
+              </label>
+              <label for="ttsOfficial">
+                <input type="radio" id="ttsOfficial" name="ttsProvider" value="official" checked>
+                <span>DSH 官方朗读<small>沿用 DSH 配置</small></span>
+              </label>
+            </div>
+            <div class="model-download" id="modelDownload" hidden>
+              <small id="modelInfo" role="status"></small>
+              <progress id="modelProgress" aria-label="本地模型下载进度" max="100" hidden></progress>
+              <button id="modelAction" type="button">下载模型</button>
+            </div>
+            <div id="ttsOptions" hidden>
+              <div class="qwen-key" id="qwenOptions" hidden>
+                <input type="password" id="qwenKey" autocomplete="off" spellcheck="false" aria-label="阿里云百炼北京地域 API Key" aria-describedby="ttsStatus" placeholder="输入百炼 API Key（北京）">
+                <button type="button" id="qwenSave" disabled>保存</button>
+                <button type="button" id="qwenClear" hidden>清除</button>
+              </div>
+              <div class="qwen-voice" title="Qwen3-TTS Flash Realtime">
+                <label for="qwenVoice">音色</label>
+                <select id="qwenVoice" disabled></select>
+              </div>
+              <div class="tts-speed">
+                <label for="ttsSpeed">语速</label>
+                <input id="ttsSpeed" type="range" min="0.5" max="2.0" step="0.1" value="1.0">
+                <output id="ttsSpeedValue" for="ttsSpeed">1.0×</output>
+              </div>
+            </div>
+            <div class="tts-feedback">
+              <small id="ttsStatus" role="status"></small>
+              <button type="button" id="ttsPreview" hidden>试听</button>
+            </div>
+            <label class="thinking-row" for="showThinking">
+              <span>显示思考过程<small>在对话中查看 DSH 提供的思考内容和工具进度，只朗读最终回复</small></span>
+              <input type="checkbox" role="switch" id="showThinking">
+            </label>
+          </div>
+          <form id="phraseForm" role="tabpanel" aria-labelledby="controlsTab" hidden>
+            <div class="phrase-heading"><small>逗号或换行分隔 · 支持同音，前后合计可多 3 字</small></div>
+            <label>唤醒词<textarea name="wakeWords" rows="2" maxlength="1024" spellcheck="false"></textarea></label>
+            <label>打断词<textarea name="interruptWords" rows="2" maxlength="1024" spellcheck="false"></textarea></label>
+            <label>退下词<textarea name="dismissWords" rows="2" maxlength="1024" spellcheck="false"></textarea></label>
+            <div class="phrase-actions">
+              <button id="phraseReset" type="button">恢复默认</button>
+              <small id="phraseFeedback" role="status"></small>
+              <button id="phraseSave" type="submit" disabled>保存词表</button>
+            </div>
+          </form>
+        </section>
+        <input type="file" id="avatarPicker" accept="image/gif,image/png,image/jpeg,image/webp" hidden>
+      </section>
+      <p class="preview-footnote">单击头像展开或收起 · 右键或 Shift + Enter 更换图片 · 按住头像或左侧握把拖动</p>
+    </section>
+
+    <section class="preview-console" aria-labelledby="statePickerHeading">
+      <div class="preview-console__intro">
+        <h2 id="statePickerHeading">手动预览状态</h2>
+        <p>点击任一状态，只改变本页的显示；所有按钮都是界面模拟，不会发起真实操作。</p>
+      </div>
+      <div class="state-picker" id="statePicker" role="group" aria-label="选择要预览的状态"></div>
+    </section>
+
+    <footer class="preview-footer">
+      <span><i class="legend-dot legend-dot--sound" aria-hidden="true"></i>聆听 / 播报时波形活动</span>
+      <span><i class="legend-dot legend-dot--busy" aria-hidden="true"></i>识别 / 思考 / 执行时状态点呼吸</span>
+    </footer>
+  </main>
+  <script type="module" src="./overlay.js"></script>
+</body>
+</html>

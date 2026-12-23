@@ -1,0 +1,382 @@
+import { QWEN_KEY_ERRORS } from '../shared/qwen-key-errors.js';
+
+// Keep the previous upload when switching to a built-in avatar.
+const AVATAR_STORAGE_KEY = 'dsh-voice-agent.avatar.v1';
+const SELECTION_KEY = 'dsh-voice-agent.avatar-choice.v1';
+const REPLIES_KEY = 'dsh-voice-agent.voice-replies.v1';
+const PROVIDER_KEY = 'dsh-voice-agent.tts-provider.v1';
+const speedKey = provider => 'dsh-voice-agent.tts-speed.' + provider + '.v1';
+const hoverHint = '鼠标移入悬浮窗时播放';
+
+function read(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function save(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    document.querySelector('#themeNote').textContent = '更改仅本次有效';
+  }
+}
+
+function initTabs() {
+  const tabs = [...document.querySelectorAll('.settings-tabs [role="tab"]')];
+  function select(active) {
+    for (const tab of tabs) {
+      tab.setAttribute('aria-selected', String(tab === active));
+      tab.tabIndex = tab === active ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')).hidden = tab !== active;
+    }
+    active.focus({ preventScroll: true });
+  }
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      if (event.key === 'Home') select(tabs[0]);
+      else if (event.key === 'End') select(tabs.at(-1));
+      else select(tabs[(tabs.indexOf(tab) + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]);
+    });
+  }
+}
+
+// Draw once from a decoded image. This also freezes animated uploads in
+// other supported formats. Only the original data URL occupies storage.
+async function customAvatar(url) {
+  const source = new Image();
+  source.src = url;
+  await source.decode();
+  const size = Math.min(source.naturalWidth, source.naturalHeight);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = Math.min(size, 240);
+  canvas.getContext('2d').drawImage(source, (source.naturalWidth - size) / 2,
+    (source.naturalHeight - size) / 2, size, size, 0, 0, canvas.width, canvas.height);
+  return { still: canvas.toDataURL(), motion: url };
+}
+
+function initAvatars({ bar, avatarFrame, avatarImage, avatarPicker }) {
+  const note = document.querySelector('#avatarNote');
+  const custom = document.querySelector('#customAvatar');
+  const original = document.querySelector('#defaultAvatar');
+  const choices = new Map([['default', { button: original }]]);
+  let active = 'default';
+  let revision = 0;
+  let inside = bar.matches(':hover');
+
+  function render() {
+    const play = inside && !document.hidden;
+    bar.classList.toggle('avatar-playing', play);
+    const choice = choices.get(active);
+    const url = play ? choice.motion : choice.still;
+    if (!url) {
+      avatarImage.hidden = true;
+      avatarImage.removeAttribute('src');
+    } else if (avatarImage.getAttribute('src') !== url) {
+      avatarImage.src = url;
+    }
+  }
+  function select(id, persist = true) {
+    active = id;
+    for (const [key, choice] of choices) choice.button.setAttribute('aria-pressed', String(id === key));
+    note.textContent = hoverHint;
+    if (persist) {
+      revision++;
+      save(SELECTION_KEY, id);
+    }
+    render();
+  }
+  avatarImage.addEventListener('load', () => { avatarImage.hidden = false; });
+  avatarImage.addEventListener('error', () => { avatarImage.hidden = true; });
+  // The interactive children of the bar include both sheets. The rest of
+  // the transparent Electron window never starts animation.
+  bar.addEventListener('pointerenter', () => { inside = true; render(); });
+  bar.addEventListener('pointerleave', () => { inside = false; render(); });
+  document.addEventListener('visibilitychange', () => { inside = bar.matches(':hover'); render(); });
+
+  original.addEventListener('click', () => select('default'));
+  custom.addEventListener('click', () => select('custom'));
+  document.querySelector('#uploadAvatar').addEventListener('click', () => avatarPicker.click());
+  function report(message) {
+    note.textContent = message;
+    avatarFrame.title = message;
+  }
+  function registerCustom(images) {
+    choices.set('custom', { ...images, button: custom });
+    custom.hidden = false;
+    custom.setAttribute('aria-pressed', String(active === 'custom'));
+  }
+  const saved = read(AVATAR_STORAGE_KEY);
+  const selection = read(SELECTION_KEY) ?? (saved ? 'custom' : 'default');
+  select(choices.has(selection) ? selection : 'default', false);
+  if (/^data:image\/(gif|png|jpeg|webp);base64,/i.test(saved)) {
+    customAvatar(saved).then(images => {
+      if (choices.has('custom')) return;
+      registerCustom(images);
+      if (selection === 'custom' && revision === 0) select('custom', false);
+    }).catch(() => report('上次的头像无法读取'));
+  }
+  avatarPicker.addEventListener('change', async () => {
+    const file = avatarPicker.files?.[0];
+    avatarPicker.value = '';
+    if (!file) return;
+    if (!/^image\/(?:gif|png|jpeg|webp)$/.test(file.type)) return report('请使用 GIF、PNG、JPG 或 WebP');
+    if (file.size > 3 * 1024 * 1024) return report('请使用 3 MB 以内的图片');
+    const current = ++revision;
+    try {
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const images = await customAvatar(data);
+      if (current !== revision) return;
+      registerCustom(images);
+      save(AVATAR_STORAGE_KEY, data);
+      select('custom');
+    } catch {
+      report('无法读取图片，请重新选择');
+    }
+  });
+}
+
+export function initSettings(api, elements) {
+  initTabs();
+  initAvatars(elements);
+  const replies = document.querySelector('#voiceRepliesEnabled');
+  const providers = document.querySelectorAll('#ttsProvider input');
+  const status = document.querySelector('#ttsStatus');
+  const download = document.querySelector('#modelDownload');
+  const action = document.querySelector('#modelAction');
+  const info = document.querySelector('#modelInfo');
+  const progress = document.querySelector('#modelProgress');
+  const local = document.querySelector('#ttsLocal');
+  const saved = read(PROVIDER_KEY);
+  const qwen = document.querySelector('#qwenOptions');
+  const input = document.querySelector('#qwenKey');
+  const saveKey = document.querySelector('#qwenSave');
+  const clearKey = document.querySelector('#qwenClear');
+  const voice = document.querySelector('#qwenVoice');
+  const options = document.querySelector('#ttsOptions');
+  const speed = document.querySelector('#ttsSpeed');
+  const speedValue = document.querySelector('#ttsSpeedValue');
+  const speeds = { official: 1, local: 1, qwen: 1 };
+  for (const id of ['local', 'qwen']) {
+    const value = Number(read(speedKey(id)));
+    if (value >= Number(speed.min) && value <= Number(speed.max)) speeds[id] = value;
+  }
+  const preview = document.querySelector('#ttsPreview');
+  let configured = false;
+  let keyProblem = '';
+  let testing = false;
+  let updating = false;
+  let provider = ['local', 'qwen'].includes(saved) ? saved : 'official';
+  let firstCheck = !saved;
+  let modelState = '';
+  const errors = {
+    invalid: '格式不正确，请粘贴完整的 sk- 或 sk-ws- 密钥，密钥中间不能有空格或换行',
+    ...QWEN_KEY_ERRORS,
+    voice: '该音色暂不可用，请重新选择',
+    QWEN_AUTH: '鉴权失败，请检查北京地域的 API Key 和模型权限',
+    QWEN_RATE: '千问额度不足或请求过于频繁，请检查百炼用量',
+    QWEN_TIMEOUT: '千问响应超时，请稍后重试',
+    QWEN_NETWORK: '连接千问失败，请检查网络',
+    QWEN_FAILED: '合成失败，请检查千问模型权限或更换音色',
+    BUSY: '请在待唤醒或退下状态下试听',
+    AUDIO_FAILED: '请检查声音输出设备',
+  };
+  function note(text, error = false) {
+    status.textContent = text;
+    status.dataset.error = String(error);
+  }
+  function qwenHint() {
+    if (keyProblem) return note(keyProblem, true);
+    note(configured ? '密钥已加密保存 · 试听和播报将发送文字至百炼并按量计费'
+      : '保存密钥后可选音色。试听和播报使用百炼额度。');
+  }
+  function refreshOptions() {
+    options.hidden = provider === 'official';
+    qwen.hidden = provider !== 'qwen';
+    download.hidden = !modelState || modelState === 'ready' || (provider === 'qwen' && modelState !== 'downloading');
+    preview.hidden = provider === 'official';
+    preview.textContent = testing ? '停止试听' : '试听';
+    preview.disabled = !api || updating || (provider === 'qwen' ? !configured || Boolean(input.value) : modelState !== 'ready');
+    saveKey.disabled = !api || updating || !input.value.trim();
+    clearKey.hidden = !configured;
+    clearKey.disabled = updating;
+    voice.disabled = !configured || updating;
+    input.disabled = !api || updating;
+    input.placeholder = configured ? '已保存 · 输入新的 API Key 可替换' : '输入百炼 API Key（北京）';
+  }
+  async function editQwen(action, value) {
+    if (!api || updating) return;
+    updating = true;
+    refreshOptions();
+    try {
+      const reply = await api.qwenSettings(action, value);
+      if (typeof reply?.configured !== 'boolean' || !reply.voices) throw Error();
+      configured = reply.configured;
+      if (!voice.options.length) {
+        for (const [id, title] of Object.entries(reply.voices)) voice.add(new Option(title, id));
+      }
+      voice.value = reply.voice;
+      if (action === 'save' || action === 'clear') input.value = '';
+      keyProblem = reply.error === 'tooLong' ? '密钥过长，最多支持 ' + reply.keyLimit + ' 个字符，请检查粘贴内容'
+        : reply.error ? errors[reply.error] ?? errors.QWEN_KEY_UNKNOWN : '';
+      if (provider === 'qwen') qwenHint();
+    } catch {
+      input.value = '';
+      configured = false;
+      keyProblem = errors.QWEN_KEY_IPC;
+      if (provider === 'qwen') qwenHint();
+    } finally {
+      updating = false;
+      refreshOptions();
+    }
+  }
+  // A single-line password field would silently concatenate pasted lines.
+  input.addEventListener('paste', event => {
+    const value = event.clipboardData?.getData('text/plain') ?? '';
+    if (/[\r\n]/.test(value.trim())) {
+      event.preventDefault();
+      note(errors.invalid, true);
+    }
+  });
+  input.addEventListener('input', refreshOptions);
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    if (!saveKey.disabled) saveKey.click();
+  });
+  saveKey.addEventListener('click', () => editQwen('save', input.value));
+  clearKey.addEventListener('click', () => editQwen('clear'));
+  voice.addEventListener('change', () => editQwen('voice', voice.value));
+  function showSpeed() {
+    const value = speed.valueAsNumber;
+    speedValue.value = value.toFixed(1) + '×';
+    speed.setAttribute('aria-valuetext', value.toFixed(1) + ' 倍');
+  }
+  speed.addEventListener('input', showSpeed);
+  speed.addEventListener('change', () => {
+    if (provider === 'official') return;
+    const value = speed.valueAsNumber;
+    showSpeed();
+    if (value === speeds[provider]) return;
+    speeds[provider] = value;
+    save(speedKey(provider), String(value));
+    api?.setTtsProvider(provider, speeds[provider]);
+  });
+  preview.addEventListener('click', () => api?.previewTts(testing));
+  const panel = document.querySelector('#playbackPanel');
+  const sheet = document.querySelector('#settingsPanel');
+  const onHidden = new MutationObserver(() => {
+    if (!panel.hidden && !sheet.hidden) return;
+    input.value = '';
+    if (testing) api?.previewTts(true);
+    refreshOptions();
+  });
+  for (const node of [panel, sheet]) onHidden.observe(node, { attributes: true, attributeFilter: ['hidden'] });
+  function syncProvider() {
+    speed.value = speeds[provider];
+    showSpeed();
+    refreshOptions();
+    status.dataset.error = 'false';
+    status.textContent = api ? '正在检查语音服务…' : '仅预览界面';
+    api?.setTtsProvider(provider, speeds[provider]);
+    if (provider === 'qwen') void editQwen('read');
+  }
+  function choose(value) {
+    firstCheck = false;
+    input.value = '';
+    testing = false;
+    provider = value;
+    for (const radio of providers) radio.checked = radio.value === provider;
+    save(PROVIDER_KEY, provider);
+    syncProvider();
+  }
+  function showDownload({ state, percent }) {
+    const previous = modelState;
+    modelState = state;
+    const busy = state === 'downloading';
+    const ready = state === 'ready';
+    local.disabled = !ready && provider !== 'local';
+    refreshOptions();
+    progress.hidden = !busy;
+    progress.value = Math.max(0, Math.min(100, Math.floor(Number(percent) || 0)));
+    action.disabled = false;
+    action.textContent = busy ? '取消' : state === 'error' ? '重试' : state === 'cancelled' ? '继续下载' : '下载模型';
+    info.textContent = busy ? '正在下载并校验 · ' + progress.value + '%'
+      : state === 'error' ? '下载或校验失败，请检查网络和磁盘空间'
+      : state === 'cancelled' ? '下载已取消，可继续下载'
+      : '本地中英文语音包 · 约 197 MB';
+    const preferInstalled = firstCheck && ready;
+    firstCheck = false;
+    if (preferInstalled) choose('local');
+    else if (ready && previous && previous !== 'ready') syncProvider();
+  }
+  action.addEventListener('click', () => {
+    if (!api || action.disabled) return;
+    action.disabled = true;
+    if (modelState === 'downloading') api.cancelTtsDownload();
+    else api.downloadTts();
+  });
+  api?.onMessage(message => {
+    if (message.type === 'tts-download-status') return showDownload(message);
+    if (message.type === 'tts-preview-status') {
+      testing = message.active;
+      refreshOptions();
+      if (provider === 'qwen' && keyProblem && !configured) return qwenHint();
+      if (message.code) note(errors[message.code] ?? '试听失败，请检查语音服务', true);
+      else if (testing) note('正在试听…');
+      else if (provider === 'qwen') qwenHint();
+      else if (provider === 'local') note('本地模型已就绪 · 中文 Baker / 英文 LJSpeech');
+      return;
+    }
+    if (message.type !== 'tts-status' || message.provider !== provider) return;
+    if (provider === 'qwen') {
+      if (updating) return;
+      if (keyProblem && !configured) return qwenHint();
+      if (message.code) note(errors[message.code] ?? errors.QWEN_FAILED, true);
+      else if (!testing) qwenHint();
+      return;
+    }
+    status.dataset.error = String(!message.available);
+    if (provider === 'local') {
+      status.textContent = message.available ? '本地模型已就绪 · 中文 Baker / 英文 LJSpeech'
+        : '本地模型不可用，当前只显示文字。';
+    } else {
+      status.textContent = message.available ? '官方朗读已就绪，使用云端服务时会发送待朗读的文字。'
+        : '官方朗读不可用，请检查 DSH 的朗读设置。';
+    }
+  });
+  for (const radio of providers) {
+    radio.checked = radio.value === provider;
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      choose(radio.value);
+    });
+  }
+  document.querySelector('#ttsOfficial').addEventListener('click', () => {
+    if (provider === 'official') {
+      firstCheck = false;
+      save(PROVIDER_KEY, provider);
+    }
+  });
+  document.querySelector('#playbackTab').addEventListener('click', syncProvider);
+  syncProvider();
+  replies.checked = read(REPLIES_KEY) !== 'false';
+  function sync() {
+    api?.setVoiceRepliesEnabled(replies.checked);
+    document.querySelector('#replyHint').textContent = replies.checked
+      ? '朗读回复和唤醒、退下提示' : '仅文字回复，仍可语音输入';
+    document.querySelector('#playbackHint').textContent = replies.checked
+      ? '用于语音回复、唤醒与退下提示' : '语音回复已关闭，可在常规中开启';
+  }
+  replies.addEventListener('change', () => {
+    save(REPLIES_KEY, String(replies.checked));
+    sync();
+  });
+  sync();
+}
