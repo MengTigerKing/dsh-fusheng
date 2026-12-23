@@ -33,6 +33,18 @@
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJhIiB4Mj0iMC4zNSIgeTI9IjEiPjxzdG9wIHN0b3AtY29sb3I9IiM0ZmJiZmEiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxOTU4YmMiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0iOTYiIGhlaWdodD0iOTYiIHJ4PSIyNyIgZmlsbD0idXJsKCNhKSIvPjxwYXRoIGQ9Ik0xOSA0NHY5bTE0LTE5djI5bTE1LTQxdjUybTE1LTM3djIybTE0LTE3djExIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+",
       "versions": [
         {
+          "version": "0.1.3",
+          "publishTimestamp": 1798036747,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MengTigerKing/dsh-fusheng",
+            "commit": "c5926359257e68bdee6e8a4771ee00e738a60503"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        },
+        {
           "version": "0.1.2",
           "publishTimestamp": 1798033434,
           "source": {
