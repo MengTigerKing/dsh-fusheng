@@ -22,6 +22,17 @@ Windows 上的 DeepSeek Harness 悬浮语音助手。单击鲸鱼展开，点击
 
 也可以从 [Releases](https://github.com/MengTigerKing/dsh-fusheng/releases/latest) 下载 `.tgz`，在“添加插件”中输入这个文件的完整路径。首次安装需要联网获取依赖和 Electron 运行时。Git 安装方式还需要本机可使用 Git。已经安装同名本地开发版的用户可以继续使用原来的安装。
 
+## 首次启动没有出现悬浮窗时
+
+首次启动需要下载 Electron 44 运行时。如果 GitHub 下载不通，可在完全退出 DSH 后，在 PowerShell 中运行以下命令。示例使用 npm 中国镜像并沿用 Electron 包内的校验值。两个环境变量只在当前 PowerShell 会话生效。
+
+```powershell
+$env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
+$env:ELECTRON_CUSTOM_DIR = 'v{{ version }}'
+```
+
+在同一个窗口里用 `& '你的安装目录\DeepSeek Harness.exe'` 启动 DSH。请替换为电脑上实际的程序路径。等下载完成后，重新启用浮声。
+
 ## 使用
 
 - 在 DSH 启用官方语音输入并安装本地 SenseVoice 模型。点击“开始聆听”后允许使用麦克风。没有语音识别模型时仍可点击波纹打字。
