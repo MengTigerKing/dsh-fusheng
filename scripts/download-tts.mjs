@@ -9,7 +9,7 @@ import { mkdir, open, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
-import { voiceDirectory } from '../src/shared/data-paths.js';
+import { modelDirectories } from '../src/host/model-storage.js';
 
 const parts = [
   {
@@ -66,7 +66,7 @@ const dirs = args.filter(value => value !== '--check');
 if (dirs.length > 1 || dirs.some(value => value.startsWith('-'))) {
   throw new Error('Usage: node scripts/download-tts.mjs [--check] [tts-directory]');
 }
-const root = path.resolve(dirs[0] ?? path.join(voiceDirectory, 'voice', 'tts'));
+const root = path.resolve(dirs[0] ?? modelDirectories({ prepare: !checkOnly }).tts);
 const files = parts.flatMap(({ repo, revision, files }) => files.map(([name, bytes, sha256]) => {
   const vocoder = name.startsWith('vocoder-models/');
   const local = vocoder ? path.basename(name) : path.join(path.basename(repo), name);

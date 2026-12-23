@@ -23,6 +23,10 @@ function matchaAssets(directory) {
   };
 }
 
+export function hasLocalTtsModel(directory) {
+  return missingFiles(matchaAssets(directory)).length === 0;
+}
+
 function missingFiles({ zh, en, rules }) {
   const required = [zh.acousticModel, zh.tokens, zh.lexicon, ...rules, en.acousticModel, en.tokens,
     ...['phontab', 'phonindex', 'phondata', 'en_dict', 'intonations', 'lang/gmw/en', 'lang/gmw/en-US']

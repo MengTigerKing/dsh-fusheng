@@ -12,6 +12,7 @@ import { AdapterError } from '../adapters/errors.js';
 import { OverlayManager, resolveElectronExecutable } from './overlay-manager.js';
 import { RuntimeLog } from './runtime-log.js';
 import { TtsDownload } from './tts-download.js';
+import { modelDirectories } from './model-storage.js';
 
 const SERVICE_NAMES = Object.freeze({
   speechToText: 'speechToText',
@@ -21,7 +22,7 @@ const SERVICE_NAMES = Object.freeze({
 });
 
 /**
- * Host-side composition root. It is intentionally inert on construction:
+ * The plugin entry prepares local model directories on enable. Otherwise
  * looking up a service and creating an adapter happen only when a future
  * controller explicitly asks for them. In particular this file never starts
  * microphone capture, downloads a model, opens a window, creates a Session or
@@ -35,15 +36,22 @@ export class VoiceAgentHost extends EventEmitter {
   #stateUnsubscribe = null;
   #wakeWordAvailable = false;
   #localTts = null;
+  #ttsDirectory;
   #qwenTts = new QwenTextToSpeechAdapter(() => this.overlay);
 
-  constructor(ctx, { config, downloadWorkerFactory } = {}) {
+  constructor(ctx, { config, downloadWorkerFactory, prepareModels = false } = {}) {
     super();
     if (!ctx || typeof ctx.get !== 'function') {
       throw new AdapterError('INVALID_HOST', 'VoiceAgentHost 需要带 get() 的 DSH Cordis 上下文。');
     }
     this.#ctx = ctx;
-    this.config = createConfig(config);
+    const settings = createConfig(config);
+    const models = modelDirectories({ profile: path.dirname(settings.agent.stateFile), prepare: prepareModels });
+    this.#ttsDirectory = models.tts;
+    this.config = settings;
+    if (!config?.wake?.assetDirectory && settings.wake.assetDirectory !== models.kws) {
+      this.config = createConfig({ ...settings, wake: { ...settings.wake, assetDirectory: models.kws } });
+    }
     this.machine = new VoiceStateMachine();
     this.log = new RuntimeLog(path.join(path.dirname(this.config.agent.stateFile), 'runtime.log'));
     this.ttsDownload = new TtsDownload({
@@ -52,10 +60,6 @@ export class VoiceAgentHost extends EventEmitter {
       installed: () => this.textToSpeechAdapter('local').status().available,
       notify: status => this.emit('tts-download-status', status),
     });
-  }
-
-  get #ttsDirectory() {
-    return path.join(path.dirname(this.config.agent.stateFile), 'voice', 'tts');
   }
 
   get state() {

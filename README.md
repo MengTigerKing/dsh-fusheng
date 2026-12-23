@@ -48,6 +48,8 @@ $env:ELECTRON_CUSTOM_DIR = 'v{{ version }}'
 
 识别使用本地 SenseVoice，转写文字和打字内容交给 DSH 处理。开启云端朗读后，待播报文字会发送到所选服务并可能计费。包内包含 [Apache 2.0 授权的唤醒模型](src/voice/kws/NOTICE.md)。SenseVoice、云服务凭据和第三方头像均不随包发布。
 
-默认数据目录为 `%USERPROFILE%\.dsh\dsh-voice-agent`，自定义了 `DSH_HOME` 时使用该目录下的 `dsh-voice-agent`。关键词模型可放在数据目录的 `voice\kws`，需要 `tokens.txt` 和 `epoch-13-avg-2-chunk-8-left-64` 对应的 encoder、decoder、joiner。诊断日志为数据目录下的 `runtime.log`。反馈问题时只提供错误码，请勿发送密钥或整个配置目录。
+首次启用浮声时，Windows 会优先在 `D:\DSHData\dsh-voice-agent\voice` 创建模型目录。`kws` 存放随包的离线唤醒模型，`tts` 用于在“语音播报”中按需下载的 Matcha 模型。已有的本地播报模型会继续使用。没有 D 盘、目录不可写或自定义了 `DSH_HOME` 时，播报模型使用插件数据目录下的 `voice\tts`，唤醒可直接使用随包模型。
+
+配置和日志默认存放在 `%USERPROFILE%\.dsh\dsh-voice-agent`，自定义了 `DSH_HOME` 时使用该目录下的 `dsh-voice-agent`。诊断日志为数据目录下的 `runtime.log`。反馈问题时只提供错误码，请勿发送密钥或整个配置目录。
 
 本项目由社区维护。[DSH 自定义插件索引说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/docs/user/guide/plugin-market.zh.md)

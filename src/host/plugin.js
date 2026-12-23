@@ -11,7 +11,7 @@ export function apply(ctx, options = {}) {
   if (!ctx || typeof ctx.effect !== 'function') {
     throw new TypeError('dsh-voice-agent expects a Cordis context with effect()');
   }
-  const host = new VoiceAgentHost(ctx);
+  const host = new VoiceAgentHost(ctx, { prepareModels: options.startOverlay !== false });
   const runtime = new VoiceAgentRuntime({ host, ctx }).attach();
   ctx.effect(() => () => {
     runtime.dispose();
