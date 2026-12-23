@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Fusheng for DSH",
+    "zh": "浮声 · DSH 插件"
+  },
+  "plugins": [
+    {
+      "name": "dsh-voice-agent",
+      "title": {
+        "en": "Fusheng · DSH Voice Agent",
+        "zh": "浮声 · DSH Voice Agent"
+      },
+      "description": {
+        "en": "Floating voice assistant for Windows with local recognition, speech playback and chat. Voice sessions and separate background tasks automatically use full access.",
+        "zh": "Windows 悬浮语音助手，支持本地识别、语音播报、文字聊天和独立后台任务。语音会话和后台任务会自动启用完全权限。"
+      },
+      "author": "MengTigerKing",
+      "keywords": [
+        "dsh",
+        "dsh-plugin",
+        "deepseek-harness",
+        "voice",
+        "tts",
+        "windows",
+        "浮声",
+        "语音助手"
+      ],
+      "homepage": "https://github.com/MengTigerKing/dsh-fusheng#readme",
+      "repository": {
+        "url": "https://github.com/MengTigerKing/dsh-fusheng"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJhIiB4Mj0iMC4zNSIgeTI9IjEiPjxzdG9wIHN0b3AtY29sb3I9IiM0ZmJiZmEiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxOTU4YmMiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0iOTYiIGhlaWdodD0iOTYiIHJ4PSIyNyIgZmlsbD0idXJsKCNhKSIvPjxwYXRoIGQ9Ik0xOSA0NHY5bTE0LTE5djI5bTE1LTQxdjUybTE1LTM3djIybTE0LTE3djExIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+",
+      "versions": [
+        {
+          "version": "0.1.1",
+          "publishTimestamp": 1798031344,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/MengTigerKing/dsh-fusheng",
+            "commit": "f4070684b8f3d66fe29992be847f3eadc16cbc74"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        }
+      ]
+    }
+  ]
+}
