@@ -5,6 +5,7 @@ const AVATAR_STORAGE_KEY = 'dsh-voice-agent.avatar.v1';
 const SELECTION_KEY = 'dsh-voice-agent.avatar-choice.v1';
 const REPLIES_KEY = 'dsh-voice-agent.voice-replies.v1';
 const PROVIDER_KEY = 'dsh-voice-agent.tts-provider.v1';
+const LOCAL_QWEN_VOICE_KEY = 'dsh-voice-agent.qwen-local.voice.v1';
 const speedKey = provider => 'dsh-voice-agent.tts-speed.' + provider + '.v1';
 const hoverHint = '鼠标移入悬浮窗时播放';
 const presetNames = { portrait: ['窗边', '夜景', '眨眼', '端茶'], chibi: ['挥手', '比心', '干饭', '拍手'] };
@@ -265,17 +266,25 @@ export function initSettings(api, elements) {
   const info = document.querySelector('#modelInfo');
   const progress = document.querySelector('#modelProgress');
   const local = document.querySelector('#ttsLocal');
+  const localQwen = document.querySelector('#ttsQwenLocal');
+  const gpuHint = document.querySelector('#localQwenGpuHint');
+  if (!api) gpuHint.textContent = '需在桌面版检测显卡';
   const saved = read(PROVIDER_KEY);
   const qwen = document.querySelector('#qwenOptions');
   const input = document.querySelector('#qwenKey');
   const saveKey = document.querySelector('#qwenSave');
   const clearKey = document.querySelector('#qwenClear');
   const voice = document.querySelector('#qwenVoice');
+  const localOptions = document.querySelector('#localQwenOptions');
+  const localVoice = document.querySelector('#localQwenVoice');
+  localVoice.value = read(LOCAL_QWEN_VOICE_KEY) === 'cn_voice' ? 'cn_voice' : 'en_voice';
   const options = document.querySelector('#ttsOptions');
   const speed = document.querySelector('#ttsSpeed');
   const speedValue = document.querySelector('#ttsSpeedValue');
-  const speeds = { official: 1, local: 1, qwen: 1 };
-  for (const id of ['local', 'qwen']) {
+  const speeds = { official: 1, local: 1, qwen: 1, 'qwen-local': 1 };
+  const localQwenReady = '已找到本机接口 · 首次试听需要加载模型';
+  let localQwenAvailable = false;
+  for (const id of ['local', 'qwen', 'qwen-local']) {
     const value = Number(read(speedKey(id)));
     if (value >= Number(speed.min) && value <= Number(speed.max)) speeds[id] = value;
   }
@@ -284,13 +293,20 @@ export function initSettings(api, elements) {
   let keyProblem = '';
   let testing = false;
   let updating = false;
-  let provider = ['local', 'qwen'].includes(saved) ? saved : 'official';
+  let provider = ['local', 'qwen', 'qwen-local'].includes(saved) ? saved : 'official';
   let firstCheck = !saved;
   let modelState = '';
   const errors = {
     invalid: '格式不正确，请粘贴完整的 sk- 或 sk-ws- 密钥，密钥中间不能有空格或换行',
     ...QWEN_KEY_ERRORS,
     voice: '该音色暂不可用，请重新选择',
+    LOCAL_QWEN_GPU_CHECKING: '正在检测显卡…',
+    LOCAL_QWEN_GPU_MISSING: '未检测到可用显卡，本地千问已禁用。可改用本地 Matcha。',
+    LOCAL_QWEN_GPU_UNKNOWN: '显卡检测失败，请检查驱动后重启插件，或改用本地 Matcha。',
+    LOCAL_QWEN_HOME: '请将 DSH_QWEN_TTS_HOME 设为本机语音引擎目录，重启 DSH 后再试。',
+    LOCAL_QWEN_MISSING: '未找到 qwen-local.py 或 Python，请检查本机语音引擎目录。',
+    LOCAL_QWEN_FAILED: '本地千问合成失败，请检查模型和语音环境',
+    LOCAL_QWEN_TIMEOUT: '本地千问合成超时，请重试',
     QWEN_AUTH: '鉴权失败，请检查北京地域的 API Key 和模型权限',
     QWEN_RATE: '千问额度不足或请求过于频繁，请检查百炼用量',
     QWEN_TIMEOUT: '千问响应超时，请稍后重试',
@@ -311,10 +327,16 @@ export function initSettings(api, elements) {
   function refreshOptions() {
     options.hidden = provider === 'official';
     qwen.hidden = provider !== 'qwen';
-    download.hidden = !modelState || modelState === 'ready' || (provider === 'qwen' && modelState !== 'downloading');
+    localOptions.hidden = provider !== 'qwen-local';
+    download.hidden = !modelState || modelState === 'ready' || (['qwen', 'qwen-local'].includes(provider) && modelState !== 'downloading');
     preview.hidden = provider === 'official';
     preview.textContent = testing ? '停止试听' : '试听';
-    preview.disabled = !api || updating || (provider === 'qwen' ? !configured || Boolean(input.value) : modelState !== 'ready');
+    const blocked = provider === 'qwen-local' && localQwen.disabled;
+    speed.disabled = blocked;
+    localVoice.disabled = localQwen.disabled;
+    const ready = provider === 'qwen-local' ? !blocked && localQwenAvailable
+      : provider === 'qwen' ? configured && !input.value : modelState === 'ready';
+    preview.disabled = !api || (!testing && (updating || !ready));
     saveKey.disabled = !api || updating || !input.value.trim();
     clearKey.hidden = !configured;
     clearKey.disabled = updating;
@@ -365,6 +387,15 @@ export function initSettings(api, elements) {
   saveKey.addEventListener('click', () => editQwen('save', input.value));
   clearKey.addEventListener('click', () => editQwen('clear'));
   voice.addEventListener('change', () => editQwen('voice', voice.value));
+  localVoice.addEventListener('change', () => {
+    if (provider !== 'qwen-local') return;
+    save(LOCAL_QWEN_VOICE_KEY, localVoice.value);
+    localQwenAvailable = false;
+    syncProvider();
+  });
+  function sendProvider() {
+    api?.setTtsProvider(provider, speeds[provider], provider === 'qwen-local' ? localVoice.value : undefined);
+  }
   function showSpeed() {
     const value = speed.valueAsNumber;
     speedValue.value = value.toFixed(1) + '×';
@@ -378,7 +409,7 @@ export function initSettings(api, elements) {
     if (value === speeds[provider]) return;
     speeds[provider] = value;
     save(speedKey(provider), String(value));
-    api?.setTtsProvider(provider, speeds[provider]);
+    sendProvider();
   });
   preview.addEventListener('click', () => api?.previewTts(testing));
   const panel = document.querySelector('#playbackPanel');
@@ -396,7 +427,7 @@ export function initSettings(api, elements) {
     refreshOptions();
     status.dataset.error = 'false';
     status.textContent = api ? '正在检查语音服务…' : '仅预览界面';
-    api?.setTtsProvider(provider, speeds[provider]);
+    sendProvider();
     if (provider === 'qwen') void editQwen('read');
   }
   function choose(value) {
@@ -441,17 +472,38 @@ export function initSettings(api, elements) {
       refreshOptions();
       if (provider === 'qwen' && keyProblem && !configured) return qwenHint();
       if (message.code) note(errors[message.code] ?? '试听失败，请检查语音服务', true);
-      else if (testing) note('正在试听…');
+      else if (testing) note(provider === 'qwen-local' ? '正在试听本地千问…' : '正在试听…');
+      else if (provider === 'qwen-local') note(localQwenReady);
       else if (provider === 'qwen') qwenHint();
       else if (provider === 'local') note('本地模型已就绪 · 中文 Baker / 英文 LJSpeech');
       return;
     }
-    if (message.type !== 'tts-status' || message.provider !== provider) return;
+    if (message.type !== 'tts-status') return;
+    // The hardware warning must also be visible while another provider is in use.
+    if (message.localQwenGpu) {
+      const gpu = message.localQwenGpu;
+      localQwen.disabled = gpu !== 'ready';
+      gpuHint.dataset.error = String(gpu === 'missing' || gpu === 'unknown');
+      gpuHint.textContent = gpu === 'ready' ? '需本机引擎'
+        : gpu === 'checking' ? '正在检测显卡…'
+        : gpu === 'missing' ? '未检测到可用显卡' : '显卡检测失败';
+      localQwen.closest('label').title = localQwen.disabled
+        ? errors['LOCAL_QWEN_GPU_' + gpu.toUpperCase()] : '';
+    }
+    if (message.provider !== provider) return;
     if (provider === 'qwen') {
       if (updating) return;
       if (keyProblem && !configured) return qwenHint();
       if (message.code) note(errors[message.code] ?? errors.QWEN_FAILED, true);
       else if (!testing) qwenHint();
+      return;
+    }
+    if (provider === 'qwen-local') {
+      localQwenAvailable = message.available || ['LOCAL_QWEN_FAILED', 'LOCAL_QWEN_TIMEOUT'].includes(message.code);
+      refreshOptions();
+      if (!testing) note(message.available ? localQwenReady
+        : errors[message.code] ?? (message.code ? errors.LOCAL_QWEN_FAILED : errors.LOCAL_QWEN_MISSING),
+        !message.available && message.code !== 'LOCAL_QWEN_GPU_CHECKING');
       return;
     }
     status.dataset.error = String(!message.available);
@@ -466,7 +518,7 @@ export function initSettings(api, elements) {
   for (const radio of providers) {
     radio.checked = radio.value === provider;
     radio.addEventListener('change', () => {
-      if (!radio.checked) return;
+      if (!radio.checked || radio.disabled) return;
       choose(radio.value);
     });
   }

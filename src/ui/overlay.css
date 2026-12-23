@@ -331,6 +331,15 @@ button:focus-visible,
   isolation: isolate;
   transition: transform 330ms var(--ease-out), box-shadow 200ms ease;
 }
+.voice-bar:not(.is-collapsed) .voice-bar__avatar {
+  --orb-shade: rgb(255 255 255 / .08);
+  --orb-rim: #fff;
+  --orb-dot-edge: #fff;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / .96),
+    0 0 4px 1px rgb(255 255 255 / .9),
+    0 0 9px 2px rgb(255 255 255 / .55);
+}
 .voice-bar__avatar::after {
   content: "";
   position: absolute;
@@ -851,13 +860,15 @@ body:not(.native-overlay) .preview-stage:has(.sheet:not([hidden])) { min-height:
 .playback-heading small { margin-top: 0; }
 #ttsProvider {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 #ttsProvider label {
+  gap: 8px;
+  min-height: 40px;
   border: 1px solid var(--setting-line);
   border-radius: 16px;
-  padding: 10px 9px;
+  padding: 6px 10px;
   background: linear-gradient(112deg, #ffffff88, #ffffff42);
   justify-content: flex-start;
   cursor: pointer;
@@ -868,8 +879,10 @@ body:not(.native-overlay) .preview-stage:has(.sheet:not([hidden])) { min-height:
 }
 #ttsProvider label:has(:disabled) { cursor: default; }
 #ttsProvider input { height: 16px; width: 16px; margin: 0; accent-color: #1876c9; }
-#ttsProvider span { font-weight: 600; }
-#ttsProvider small { font-weight: 400; }
+#ttsProvider span { font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 7px; }
+#ttsProvider small { font-weight: 400; margin-top: 0; font-size: 12px; }
+#ttsProvider label:has(#ttsQwenLocal:disabled) { cursor: not-allowed; color: #596575; }
+#localQwenGpuHint[data-error="true"] { color: #a63332; }
 .model-download:not([hidden]) { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 #modelInfo { margin: 0; }
 #modelProgress { flex: 1; min-width: 32px; height: 7px; accent-color: #227ed3; }
@@ -888,7 +901,7 @@ body:not(.native-overlay) .preview-stage:has(.sheet:not([hidden])) { min-height:
 #modelAction:disabled { opacity: .6; cursor: wait; }
 #playbackPanel:has(#ttsQwen:checked) .playback-heading { min-height: 38px; }
 #ttsOptions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 7px 16px; margin-top: 10px; }
-.qwen-key:not([hidden]), .qwen-voice, .tts-speed, .tts-feedback { display: flex; align-items: center; gap: 9px; }
+.qwen-key:not([hidden]), .qwen-voice:not([hidden]), .tts-speed, .tts-feedback { display: flex; align-items: center; gap: 9px; }
 .qwen-key { width: 100%; }
 .qwen-voice { flex: 1 1 176px; }
 #qwenOptions[hidden] + .qwen-voice { display: none; }

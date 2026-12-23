@@ -83,6 +83,7 @@ export class VoiceAgentRuntime {
   #ttsAbort = null;
   #voiceRepliesEnabled = true;
   #ttsProvider = 'official';
+  #gpuCheckStarted = false;
   #ttsSpeed = 1;
   #showThinking = false;
   #reasoningEffort;
@@ -700,8 +701,15 @@ export class VoiceAgentRuntime {
     this.#acknowledgeMutedReports();
   }
 
-  #setTtsProvider({ provider, configured, keyError, changed, speed }) {
-    if (!['official', 'local', 'qwen'].includes(provider)) return;
+  #setTtsProvider({ provider, configured, keyError, changed, speed, localVoice }) {
+    if (!['official', 'local', 'qwen', 'qwen-local'].includes(provider)) return;
+    if (provider === 'qwen-local') {
+      if (localVoice !== undefined && !['en_voice', 'cn_voice'].includes(localVoice)) return;
+      const adapter = this.#host.textToSpeechAdapter(provider);
+      localVoice ??= adapter.voice ?? 'en_voice';
+      if (adapter.voice !== localVoice) changed = true;
+      adapter.voice = localVoice;
+    }
     if (provider === 'qwen') {
       const adapter = this.#host.textToSpeechAdapter(provider);
       adapter.configured = configured === true;
@@ -710,17 +718,38 @@ export class VoiceAgentRuntime {
     // Key and voice changes arrive separately, without playback preferences.
     if (speed !== undefined || provider !== this.#ttsProvider) this.#ttsSpeed = speechSpeed(speed);
     if (provider !== this.#ttsProvider || changed) {
+      const previous = this.#ttsProvider;
       this.#ttsProvider = provider;
       this.#finishPlayback();
+      if (previous === 'qwen-local' && previous !== provider) this.#host.releaseLocalQwen();
     }
+    this.#host.overlay?.send?.(this.#host.ttsDownload.status());
+    this.#sendTtsStatus(provider);
+    if (!this.#gpuCheckStarted) {
+      this.#gpuCheckStarted = true;
+      void this.#host.qwenGpu.check().then(gpu => {
+        if (this.#disposed || this.#host.disposed) return;
+        this.#host.log.write('local-qwen-gpu', { gpu });
+        this.#sendTtsStatus(this.#ttsProvider);
+      });
+    }
+  }
+
+  #sendTtsStatus(provider) {
     let available = false;
+    let code;
+    let localVoice;
     try {
-      const status = this.#host.textToSpeechAdapter(provider).status();
+      const adapter = this.#host.textToSpeechAdapter(provider);
+      const status = adapter.status();
+      if (provider === 'qwen-local') {
+        localVoice = adapter.voice;
+        code = status.code;
+      }
       available = status.available && Number.isFinite(status.sampleRate);
     } catch { /* The official DSH read-aloud service can be disabled. */ }
-    this.#host.log.write('tts-provider', { provider, available, speed: this.#ttsSpeed });
-    this.#host.overlay?.send?.(this.#host.ttsDownload.status());
-    this.#host.overlay?.send?.({ type: 'tts-status', provider, available });
+    this.#host.log.write('tts-provider', { provider, available, speed: this.#ttsSpeed, localVoice });
+    this.#host.overlay?.send?.({ type: 'tts-status', provider, available, localQwenGpu: this.#host.qwenGpu.state, code });
   }
 
   #synthesize(adapter, text, signal) {
@@ -742,7 +771,7 @@ export class VoiceAgentRuntime {
   #ttsUnavailable(code) {
     const provider = this.#ttsProvider;
     this.#host.overlay?.send?.({ type: 'tts-status', provider, available: false, code });
-    this.#chatMessage('notice', (provider === 'qwen' ? '千问' : '本地') + '语音暂不可用，已保留文字回复。请在设置中检查播报模型。', 'status');
+    this.#chatMessage('notice', (provider === 'qwen' ? '千问' : provider === 'qwen-local' ? '本地千问' : '本地') + '语音暂不可用，已保留文字回复。请在设置中检查播报模型。', 'status');
   }
 
   #previewStatus(active, code) {
@@ -751,7 +780,7 @@ export class VoiceAgentRuntime {
 
   async #previewVoice(stop) {
     if (this.#ttsStreamId?.startsWith('preview-')) this.#finishPlayback();
-    if (stop || !['qwen', 'local'].includes(this.#ttsProvider)) return;
+    if (stop || !['qwen', 'local', 'qwen-local'].includes(this.#ttsProvider)) return;
     if (this.#ttsStreamId || ![VoiceState.IDLE, VoiceState.DISMISSED].includes(this.#host.state)) {
       return this.#previewStatus(false, 'BUSY');
     }

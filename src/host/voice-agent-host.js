@@ -6,6 +6,8 @@ import { VoiceStateMachine } from '../core/state-machine.js';
 import { OfficialSpeechToTextAdapter } from '../adapters/speech-to-text-official.js';
 import { OfficialTextToSpeechAdapter } from '../adapters/text-to-speech-official.js';
 import { LocalTextToSpeechAdapter } from '../adapters/text-to-speech-local.js';
+import { LocalQwenAdapter } from '../adapters/text-to-speech-qwen-local.js';
+import { QwenGpu } from '../adapters/qwen-gpu.js';
 import { QwenTextToSpeechAdapter } from '../adapters/text-to-speech-qwen.js';
 import { DshAgentBridge } from '../adapters/agent-bridge.js';
 import { AdapterError } from '../adapters/errors.js';
@@ -36,15 +38,17 @@ export class VoiceAgentHost extends EventEmitter {
   #stateUnsubscribe = null;
   #wakeWordAvailable = false;
   #localTts = null;
+  #localQwen = null;
   #ttsDirectory;
   #qwenTts = new QwenTextToSpeechAdapter(() => this.overlay);
 
-  constructor(ctx, { config, downloadWorkerFactory, prepareModels = false } = {}) {
+  constructor(ctx, { config, downloadWorkerFactory, prepareModels = false, qwenGpu = new QwenGpu() } = {}) {
     super();
     if (!ctx || typeof ctx.get !== 'function') {
       throw new AdapterError('INVALID_HOST', 'VoiceAgentHost 需要带 get() 的 DSH Cordis 上下文。');
     }
     this.#ctx = ctx;
+    this.qwenGpu = qwenGpu;
     const settings = createConfig(config);
     const models = modelDirectories({ profile: path.dirname(settings.agent.stateFile), prepare: prepareModels });
     this.#ttsDirectory = models.tts;
@@ -99,8 +103,14 @@ export class VoiceAgentHost extends EventEmitter {
     });
   }
 
+  releaseLocalQwen() {
+    this.#localQwen?.dispose();
+    this.#localQwen = null;
+  }
+
   textToSpeechAdapter(provider = 'official') {
     if (this.#disposed) throw new AdapterError('HOST_DISPOSED', 'VoiceAgentHost 已释放。');
+    if (provider === 'qwen-local') return this.#localQwen ??= new LocalQwenAdapter({ gpu: this.qwenGpu });
     if (provider === 'qwen') return this.#qwenTts;
     if (provider === 'local') {
       return this.#localTts ??= new LocalTextToSpeechAdapter({
@@ -206,6 +216,7 @@ export class VoiceAgentHost extends EventEmitter {
     if (this.#disposed) return;
     this.#disposed = true;
     this.ttsDownload.dispose();
+    this.releaseLocalQwen();
     this.#localTts?.dispose();
     this.#localTts = null;
     this.#stateUnsubscribe?.();

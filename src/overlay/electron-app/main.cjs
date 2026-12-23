@@ -96,9 +96,11 @@ function sanitizeClientMessage(value) {
     return { type: value.type, phrases };
   }
   if (value.type === 'tts-provider') {
-    if (!['official', 'local', 'qwen'].includes(value.provider)) return null;
+    if (!['official', 'local', 'qwen', 'qwen-local'].includes(value.provider)) return null;
+    if (value.provider === 'qwen-local' && !['en_voice', 'cn_voice'].includes(value.localVoice)) return null;
     selectedProvider = value.provider;
     const selection = { type: value.type, provider: value.provider, speed: speechSpeed(value.speed) };
+    if (value.provider === 'qwen-local') selection.localVoice = value.localVoice;
     if (value.provider === 'qwen') {
       const result = qwen.settings('read');
       selection.configured = result.configured;

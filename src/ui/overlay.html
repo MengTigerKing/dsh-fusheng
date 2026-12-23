@@ -138,6 +138,10 @@
                 <input type="radio" id="ttsLocal" name="ttsProvider" value="local">
                 <span>本地 Matcha<small>离线 · 中英文</small></span>
               </label>
+              <label for="ttsQwenLocal">
+                <input type="radio" id="ttsQwenLocal" name="ttsProvider" value="qwen-local" disabled>
+                <span>本地千问<small id="localQwenGpuHint" role="status">正在检测显卡…</small></span>
+              </label>
               <label for="ttsQwen">
                 <input type="radio" id="ttsQwen" name="ttsProvider" value="qwen">
                 <span>千问实时语音<small>百炼 · 北京地域</small></span>
@@ -161,6 +165,13 @@
               <div class="qwen-voice" title="Qwen3-TTS Flash Realtime">
                 <label for="qwenVoice">音色</label>
                 <select id="qwenVoice" disabled></select>
+              </div>
+              <div class="qwen-voice" id="localQwenOptions" hidden>
+                <label for="localQwenVoice">音色</label>
+                <select id="localQwenVoice">
+                  <option value="en_voice">en_voice</option>
+                  <option value="cn_voice">cn_voice</option>
+                </select>
               </div>
               <div class="tts-speed">
                 <label for="ttsSpeed">语速</label>
