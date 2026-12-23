@@ -271,7 +271,8 @@ export function initNativeOverlay({ api, applyState }) {
       });
     } catch (error) {
       if (token === wakeToken) {
-        api.sendCaptureError({ code: 'KWS_MICROPHONE_ERROR', message: error?.message ?? String(error) });
+        api.sendCaptureError({ code: error?.name === 'NotAllowedError' ? 'KWS_PERMISSION_DENIED' : 'KWS_MICROPHONE_ERROR',
+          message: '无法打开唤醒麦克风' });
       }
       return;
     }
@@ -299,6 +300,13 @@ export function initNativeOverlay({ api, applyState }) {
       }
       const active = { token, stream, context, source, processor, sink };
       wakeListener = active;
+      for (const track of stream.getAudioTracks()) {
+        track.addEventListener('ended', () => {
+          if (wakeListener !== active) return;
+          stopWakeListening();
+          api.sendCaptureError({ code: 'KWS_DEVICE_ENDED', message: '唤醒麦克风已断开' });
+        }, { once: true });
+      }
       processor.onaudioprocess = (event) => {
         if (wakeListener !== active) return;
         try {

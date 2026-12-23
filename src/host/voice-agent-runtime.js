@@ -107,6 +107,11 @@ export class VoiceAgentRuntime {
   #kwsReady = false;
   #kwsStarting = null;
   #wakeArmed = false;
+  #wakeTimer = null;
+  #lastWakeFrame = 0;
+  #wakeRetryMs = 1500;
+  #wakeStatus = '';
+  #overlayConnected = false;
   #receivedWakeAudio = false;
   #lastKwsWake = 0;
   #pendingWake = false;
@@ -164,6 +169,8 @@ export class VoiceAgentRuntime {
     });
     listen('overlay-ready', () => { this.#onOverlayReady(); });
     listen('overlay-closed', (details) => {
+      this.#overlayConnected = false;
+      clearTimeout(this.#wakeTimer);
       this.#wakeArmed = false;
       this.#pendingWake = false;
       this.#clearRelisten();
@@ -203,6 +210,7 @@ export class VoiceAgentRuntime {
   }
 
   #onOverlayReady() {
+    this.#overlayConnected = true;
     this.#host.log.write('controller-ready', { overlayWindow: this.#host.capabilities().overlayWindow });
     void this.#prepareTaskWorkspace();
     for (const kind of ['speechToText', 'textToSpeech']) {
@@ -248,7 +256,15 @@ export class VoiceAgentRuntime {
       if (this.#kws === service) this.#onKwsKeyword(keyword);
     });
     service.on('kws-error', () => {
-      if (this.#kws === service) this.#host.log.write('kws-error');
+      if (this.#disposed || this.#kws !== service) return;
+      this.#host.log.write('kws-error');
+      this.#kws = null;
+      this.#kwsReady = false;
+      this.#host.setWakeWordAvailable(false);
+      this.#syncKws();
+      void service.stop().catch(() => {});
+      this.#setWakeStatus('唤醒服务正在重启');
+      this.#retryWake();
     });
     try {
       await service.start();
@@ -263,6 +279,7 @@ export class VoiceAgentRuntime {
     const old = this.#kws;
     this.#kws = service;
     this.#kwsReady = true;
+    this.#setWakeStatus('');
     this.#host.setWakeWordAvailable(true);
     this.#host.log.write('kws-ready', { keywords: service.keywordCount, capabilities: this.#host.capabilities() });
     this.#syncKws();
@@ -319,16 +336,46 @@ export class VoiceAgentRuntime {
         if (this.#disposed) await service.stop();
         else this.#activateKws(service);
       } catch (error) {
+        if (this.#disposed) return;
         this.#host.log.write('kws-failed', { code: error?.code ?? 'UNKNOWN' });
         this.#host.setWakeWordAvailable(false);
+        this.#setWakeStatus(error?.code === 'KWS_ASSETS_MISSING'
+          ? '缺少唤醒模型，请更新插件' : '唤醒加载失败，正在重试');
+        if (error?.code !== 'KWS_ASSETS_MISSING') this.#retryWake();
       }
     })().finally(() => { this.#kwsStarting = null; });
     return this.#kwsStarting;
   }
 
+  #setWakeStatus(detail) {
+    if (this.#wakeStatus === detail) return;
+    this.#wakeStatus = detail;
+    if (this.#overlayConnected) this.#host.overlay?.send?.({ type: 'wake-status', detail });
+  }
+
+  #retryWake() {
+    clearTimeout(this.#wakeTimer);
+    if (this.#disposed || !this.#overlayConnected) return;
+    this.#wakeTimer = setTimeout(() => { void this.#startKws(); }, this.#wakeRetryMs);
+    this.#wakeTimer.unref?.();
+    this.#wakeRetryMs = Math.min(30000, this.#wakeRetryMs * 2);
+  }
+
+  // A suspended Web Audio graph can stop sending frames without an error.
+  // Silence still delivers PCM, so a quiet room never triggers this recovery.
+  #watchWakeAudio() {
+    clearTimeout(this.#wakeTimer);
+    this.#wakeTimer = setTimeout(() => {
+      if (!this.#wakeArmed || this.#disposed || !this.#overlayConnected) return;
+      if (Date.now() - this.#lastWakeFrame < 7000) return this.#watchWakeAudio();
+      this.#handleCaptureError({ code: 'KWS_AUDIO_STALLED' });
+    }, 8000);
+    this.#wakeTimer.unref?.();
+  }
+
   #syncKws() {
     const overlay = this.#host.overlay;
-    if (!overlay || this.#disposed) return;
+    if (!overlay || this.#disposed || !this.#overlayConnected) return;
     const state = this.#host.machine.state;
     if (![VoiceState.IDLE, VoiceState.DISMISSED, VoiceState.SPEAKING].includes(state)) this.#pendingWake = false;
     const wantsWake = this.#kwsReady && (
@@ -340,9 +387,12 @@ export class VoiceAgentRuntime {
       if (overlay.startWake() === true) {
         this.#wakeArmed = true;
         this.#receivedWakeAudio = false;
+        this.#lastWakeFrame = Date.now();
+        this.#watchWakeAudio();
         this.#host.log.write('kws-listener-armed', { state });
-      }
+      } else this.#retryWake();
     } else if (!wantsWake && this.#wakeArmed) {
+      clearTimeout(this.#wakeTimer);
       overlay.stopWake();
       this.#wakeArmed = false;
       this.#kws?.reset();
@@ -356,6 +406,11 @@ export class VoiceAgentRuntime {
     try {
       const samples = kwsFrameToFloat32(event.pcmBase64);
       if (samples.length === 0) return;
+      if (this.#wakeArmed) {
+        this.#lastWakeFrame = Date.now();
+        this.#wakeRetryMs = 1500;
+        if (this.#wakeStatus) this.#setWakeStatus('');
+      }
       if (!this.#receivedWakeAudio) {
         this.#receivedWakeAudio = true;
         this.#host.log.write('kws-audio-started');
@@ -1098,10 +1153,19 @@ export class VoiceAgentRuntime {
   #handleCaptureError(event) {
     // Failure of the optional wake listener must never strand a DSH turn.
     if (event.code?.startsWith('KWS_')) {
+      if (!this.#wakeArmed || this.#disposed) return;
+      this.#host.overlay?.stopWake();
+      clearTimeout(this.#wakeTimer);
       this.#wakeArmed = false;
       this.#pendingWake = false;
+      this.#kws?.reset();
       this.#host.log.write('wake-microphone-unavailable', { code: event.code });
-      this.#host.overlay?.setState(this.#host.state, '唤醒麦克风不可用，可打字或点按聆听');
+      if (event.code === 'KWS_PERMISSION_DENIED') {
+        this.#setWakeStatus('请允许麦克风后点按聆听');
+      } else {
+        this.#setWakeStatus('麦克风中断，正在重连');
+        this.#retryWake();
+      }
       return;
     }
     if (![VoiceState.LISTENING, VoiceState.RECOGNIZING].includes(this.#host.state)) return;
@@ -1810,6 +1874,7 @@ export class VoiceAgentRuntime {
   dispose() {
     if (this.#disposed) return;
     this.#disposed = true;
+    clearTimeout(this.#wakeTimer);
     this.#host.ttsDownload?.cancel();
     this.#clearRelisten();
     this.#tasks.dispose();

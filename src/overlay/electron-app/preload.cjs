@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('voiceAgentOverlay', Object.freeze({
   getState() {
     return ipcRenderer.invoke('voice-agent:get-state');
   },
+  avatarPreset(id, allowDownload = false) {
+    return ipcRenderer.invoke('voice-agent:avatar-preset', id, allowDownload === true);
+  },
   setExpanded(expanded, panel = '') {
     send({ type: 'layout', expanded: expanded === true, panel });
   },

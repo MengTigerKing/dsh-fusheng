@@ -11,6 +11,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, ipcMain, screen, session, safeStorage } = require('electron');
 const { createQwen } = require('./qwen.cjs');
+const { loadAvatarPreset } = require('./avatar-presets.cjs');
 const { speechSpeed } = require('../../adapters/speech-speed.cjs');
 
 const { BAR_HEIGHT, AVATAR_CENTER, overlayBounds } = require('./geometry.cjs');
@@ -19,6 +20,7 @@ const VALID_STATES = new Set([
   'executing', 'speaking', 'interrupted', 'error', 'dismissed',
 ]);
 const HOST_MESSAGE_TYPES = new Set([
+  'wake-status',
   'state', 'phrase-settings', 'chat-message', 'chat-history', 'chat-notice', 'capture-start', 'capture-yield', 'capture-cancel', 'capture-finish', 'wake-start', 'wake-stop',
   'audio-chunk', 'audio-end', 'audio-stop', 'tts-status', 'tts-download-status', 'chat-progress', 'tts-preview-status',
 ]);
@@ -268,6 +270,12 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.setAppUserModelId('local.dsh-voice-agent.overlay');
 
 app.whenReady().then(() => {
+  const avatarDirectory = path.join(app.getPath('userData'), 'avatar-presets');
+  ipcMain.handle('voice-agent:avatar-preset', (event, id, allowDownload) => {
+    if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame) return null;
+    return loadAvatarPreset(avatarDirectory, id, allowDownload);
+  });
   qwen = createQwen({
     directory: app.getPath('userData'), safeStorage, emit,
     synthesize: (...args) => require('../../adapters/qwen-tts.cjs').synthesizeQwen(...args),

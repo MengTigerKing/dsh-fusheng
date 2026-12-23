@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-agent-overlay",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Independent transparent Electron shell for the dsh-voice-agent capsule bar.",
   "main": "main.cjs"

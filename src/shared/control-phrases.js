@@ -4,6 +4,7 @@
  * control. A sentence that merely contains the phrase remains ordinary text.
  */
 export const DEFAULT_WAKE_WORDS = Object.freeze([
+  '大肥鱼',
   '你好鲸鱼',
   '你好金鱼',
   '你好大肥鱼',

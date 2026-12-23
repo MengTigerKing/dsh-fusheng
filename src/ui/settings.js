@@ -7,6 +7,7 @@ const REPLIES_KEY = 'dsh-voice-agent.voice-replies.v1';
 const PROVIDER_KEY = 'dsh-voice-agent.tts-provider.v1';
 const speedKey = provider => 'dsh-voice-agent.tts-speed.' + provider + '.v1';
 const hoverHint = '鼠标移入悬浮窗时播放';
+const presetNames = { portrait: ['窗边', '夜景', '眨眼', '端茶'], chibi: ['挥手', '比心', '干饭', '拍手'] };
 
 function read(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -42,9 +43,8 @@ function initTabs() {
   }
 }
 
-// Draw once from a decoded image. This also freezes animated uploads in
-// other supported formats. Only the original data URL occupies storage.
-async function customAvatar(url) {
+// Freeze presets and animated uploads on their first frame in memory.
+async function avatarFrames(url) {
   const source = new Image();
   source.src = url;
   await source.decode();
@@ -56,7 +56,7 @@ async function customAvatar(url) {
   return { still: canvas.toDataURL(), motion: url };
 }
 
-function initAvatars({ bar, avatarFrame, avatarImage, avatarPicker }) {
+function initAvatars(api, { bar, avatarFrame, avatarImage, avatarPicker }) {
   const note = document.querySelector('#avatarNote');
   const custom = document.querySelector('#customAvatar');
   const original = document.querySelector('#defaultAvatar');
@@ -109,9 +109,77 @@ function initAvatars({ bar, avatarFrame, avatarImage, avatarPicker }) {
   }
   const saved = read(AVATAR_STORAGE_KEY);
   const selection = read(SELECTION_KEY) ?? (saved ? 'custom' : 'default');
-  select(choices.has(selection) ? selection : 'default', false);
+  select('default', false);
+
+  function addPreset(group, id, name) {
+    const label = group.getAttribute('aria-label') + ' · ' + name;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.avatar = id;
+    button.textContent = name;
+    button.title = '下载并使用' + label;
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-pressed', 'false');
+    group.append(button);
+    if (!api?.avatarPreset) {
+      button.disabled = true;
+      button.title = '请在桌面悬浮窗中下载';
+      button.setAttribute('aria-label', label);
+      return;
+    }
+
+    async function load(download) {
+      const result = await api.avatarPreset(id, download);
+      if (!result?.url) return result?.error || 'missing';
+      const images = await avatarFrames(result.url);
+      if (choices.has(id)) return;
+      const image = new Image();
+      image.alt = '';
+      image.draggable = false;
+      image.src = images.still;
+      button.replaceChildren(image);
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      button.addEventListener('pointerenter', () => { image.src = images.motion; });
+      button.addEventListener('pointerleave', () => { image.src = images.still; });
+      choices.set(id, { button, ...images });
+    }
+
+    // Restore thumbnails offline. Only a click may contact the gallery.
+    const cached = load(false).catch(() => 'missing');
+    cached.then(error => {
+      if (selection !== id || revision !== 0) return;
+      if (error) note.textContent = label + '未缓存，点击可重新下载';
+      else select(id, false);
+    });
+    button.addEventListener('click', async () => {
+      if (choices.has(id)) return select(id);
+      if (button.hasAttribute('aria-busy')) return;
+      const current = ++revision;
+      button.setAttribute('aria-busy', 'true');
+      note.textContent = '正在下载' + label + '…';
+      try {
+        const error = (await cached) && await load(true);
+        if (current !== revision) return;
+        if (!error) select(id);
+        else if (error === 'storage') note.textContent = '无法保存头像，请检查本机存储空间';
+        else if (error === 'integrity') note.textContent = '头像校验失败，请选择其他图片';
+        else note.textContent = '头像下载失败，请检查网络后点击重试';
+      } catch {
+        if (current === revision) note.textContent = '无法读取头像，请点击重试';
+      } finally {
+        button.removeAttribute('aria-busy');
+      }
+    });
+  }
+  for (const group of document.querySelectorAll('#avatarOptions [data-style]')) {
+    const style = group.dataset.style;
+    presetNames[style].forEach((name, i) => addPreset(group, style + '-' + (i + 1), name));
+  }
+  if (!api?.avatarPreset) document.querySelector('#avatarSource').textContent = '请在桌面悬浮窗中下载预设头像';
+
   if (/^data:image\/(gif|png|jpeg|webp);base64,/i.test(saved)) {
-    customAvatar(saved).then(images => {
+    avatarFrames(saved).then(images => {
       if (choices.has('custom')) return;
       registerCustom(images);
       if (selection === 'custom' && revision === 0) select('custom', false);
@@ -131,7 +199,7 @@ function initAvatars({ bar, avatarFrame, avatarImage, avatarPicker }) {
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
-      const images = await customAvatar(data);
+      const images = await avatarFrames(data);
       if (current !== revision) return;
       registerCustom(images);
       save(AVATAR_STORAGE_KEY, data);
@@ -144,7 +212,7 @@ function initAvatars({ bar, avatarFrame, avatarImage, avatarPicker }) {
 
 export function initSettings(api, elements) {
   initTabs();
-  initAvatars(elements);
+  initAvatars(api, elements);
   const replies = document.querySelector('#voiceRepliesEnabled');
   const providers = document.querySelectorAll('#ttsProvider input');
   const status = document.querySelector('#ttsStatus');

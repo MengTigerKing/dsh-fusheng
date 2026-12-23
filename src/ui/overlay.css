@@ -732,10 +732,11 @@ body:not(.native-overlay) .preview-stage:has(.sheet:not([hidden])) { min-height:
 #uploadAvatar { display: flex; gap: 4px; align-items: center; color: var(--setting-active); }
 #uploadAvatar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 #avatarOptions {
-  margin: 10px 20px 18px;
+  margin: 8px 20px 10px;
   display: grid;
-  gap: 15px;
+  gap: 10px;
 }
+#avatarOptions small { margin: 0; }
 #avatarOptions [data-style] {
   display: grid;
   grid-template-columns: 52px repeat(4, minmax(0, 1fr));
@@ -746,17 +747,22 @@ body:not(.native-overlay) .preview-stage:has(.sheet:not([hidden])) { min-height:
 #avatarOptions [data-style] > span { justify-self: start; font-size: 13px; }
 #avatarOptions button {
   position: relative;
-  width: min(62px, 100%);
+  width: min(56px, 100%);
   aspect-ratio: 1;
   border: 0;
   padding: 0;
   border-radius: 50%;
-  background: #c4dbef;
+  background: var(--setting-tint);
+  color: var(--setting-active);
+  font-size: 13px;
   cursor: pointer;
   transition: transform 170ms ease, box-shadow 170ms ease;
 }
 #avatarOptions img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: inherit; pointer-events: none; }
-#avatarOptions button:hover { transform: translateY(-2px); }
+#avatarOptions button:enabled:hover { transform: translateY(-2px); }
+#avatarOptions button:disabled { cursor: default; }
+#avatarOptions button[aria-busy="true"] { cursor: progress; opacity: .75; }
+#avatarOptions button:focus-visible { outline: 2px solid var(--setting-active); outline-offset: 4px; }
 #avatarOptions button[aria-pressed="true"] { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #2689df; }
 #avatarOptions button[aria-pressed="true"]::after {
   content: '✓';

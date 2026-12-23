@@ -96,6 +96,12 @@ if (!nativeMode) {
 
 let activePhrases;
 let lastDetail;
+let wakeProblem = '';
+if (nativeMode) nativeApi.onMessage(message => {
+  if (message.type !== 'wake-status') return;
+  wakeProblem = message.detail;
+  setState(currentState, lastDetail);
+});
 function phraseHint(state) {
   if (!activePhrases) return null;
   if (state === 'idle' || state === 'dismissed') return '说“' + activePhrases.wakeWords[0] + '”';
@@ -117,9 +123,10 @@ function setState(next, detail) {
     ? detail.trim().slice(0, 180)
     : null;
   bar.dataset.state = next;
-  stateLabel.textContent = presentation.label;
+  const wakeWarning = (next === 'idle' || next === 'dismissed') && wakeProblem;
+  stateLabel.textContent = wakeWarning ? '唤醒暂停' : presentation.label;
   chat.setStatus(presentation.label);
-  stateHint.textContent = safeDetail ?? phraseHint(next) ?? presentation.hint;
+  stateHint.textContent = safeDetail ?? (wakeWarning || phraseHint(next)) ?? presentation.hint;
   bar.setAttribute('aria-label', `浮声 · DSH Voice Agent，${presentation.label}。${stateHint.textContent}`);
   stateHint.title = stateHint.textContent;
   updateAvatarLabel();
