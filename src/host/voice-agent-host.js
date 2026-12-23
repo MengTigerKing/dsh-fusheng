@@ -157,7 +157,7 @@ export class VoiceAgentHost extends EventEmitter {
     overlay.on('action', (message) => {
       this.emit('overlay-action', message.action);
     });
-    for (const type of ['phrase-read', 'phrase-save', 'chat-submit', 'chat-enabled', 'chat-history', 'voice-replies-enabled', 'tts-provider', 'thinking-enabled', 'tts-download', 'tts-cancel', 'tts-preview',
+    for (const type of ['phrase-read', 'phrase-save', 'chat-submit', 'chat-enabled', 'chat-history', 'voice-replies-enabled', 'tts-provider', 'thinking-enabled', 'reasoning-effort', 'tts-download', 'tts-cancel', 'tts-preview',
       'utterance', 'capture-empty', 'capture-error', 'audio-ended', 'audio-error', 'kws-frame']) {
       overlay.on(type, (message) => { this.emit('overlay-event', { type, ...message }); });
     }

@@ -34,6 +34,9 @@ contextBridge.exposeInMainWorld('voiceAgentOverlay', Object.freeze({
   previewTts(stop = false) { send({ type: 'tts-preview', stop }); },
   downloadTts() { send({ type: 'tts-download' }); },
   cancelTtsDownload() { send({ type: 'tts-cancel' }); },
+  setReasoningEffort(effort) {
+    if (['low', 'high', 'max'].includes(effort)) send({ type: 'reasoning-effort', effort });
+  },
   setThinkingEnabled(enabled) {
     if (typeof enabled === 'boolean') send({ type: 'thinking-enabled', enabled });
   },

@@ -98,7 +98,8 @@
           </header>
           <div class="settings-tabs" role="tablist" aria-label="设置分类">
             <button type="button" role="tab" id="generalTab" aria-selected="true" aria-controls="generalPanel">常规</button>
-            <button type="button" role="tab" id="playbackTab" aria-selected="false" aria-controls="playbackPanel" tabindex="-1">播报与对话</button>
+            <button type="button" role="tab" id="playbackTab" aria-selected="false" aria-controls="playbackPanel" tabindex="-1">语音播报</button>
+            <button type="button" role="tab" id="conversationTab" aria-selected="false" aria-controls="conversationPanel" tabindex="-1">对话</button>
             <button type="button" role="tab" id="controlsTab" aria-selected="false" aria-controls="phraseForm" tabindex="-1">语音控制词</button>
           </div>
           <div id="generalPanel" role="tabpanel" aria-labelledby="generalTab">
@@ -171,8 +172,26 @@
               <small id="ttsStatus" role="status"></small>
               <button type="button" id="ttsPreview" hidden>试听</button>
             </div>
+          </div>
+          <div id="conversationPanel" role="tabpanel" aria-labelledby="conversationTab" hidden>
+            <div class="font-row">
+              <label for="chatFontSize">聊天记录字号</label>
+              <input id="chatFontSize" type="range" min="12" max="24" step="1" value="14">
+              <output id="chatFontValue" for="chatFontSize">14 px</output>
+              <button id="resetChatFont" type="button" aria-label="恢复默认字号 14 像素">恢复默认</button>
+            </div>
+            <div class="chat-message font-preview" aria-label="字号预览"><p>你好，我是大肥鱼。</p></div>
+            <div class="effort-row">
+              <strong id="effortTitle">思考复杂度</strong>
+              <div id="reasoningEffort" role="radiogroup" aria-labelledby="effortTitle" aria-describedby="effortHint">
+                <label><input type="radio" name="reasoningEffort" value="low"><span>low</span></label>
+                <label><input type="radio" name="reasoningEffort" value="high" checked><span>high</span></label>
+                <label><input type="radio" name="reasoningEffort" value="max"><span>max</span></label>
+              </div>
+              <small id="effortHint" role="status"></small>
+            </div>
             <label class="thinking-row" for="showThinking">
-              <span>显示思考过程<small>在对话中查看 DSH 提供的思考内容和工具进度，只朗读最终回复</small></span>
+              <span>显示思考过程<small>在聊天记录中查看思考内容与工具进度，只朗读最终回复</small></span>
               <input type="checkbox" role="switch" id="showThinking">
             </label>
           </div>

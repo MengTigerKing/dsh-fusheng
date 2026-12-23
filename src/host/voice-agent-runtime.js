@@ -85,6 +85,8 @@ export class VoiceAgentRuntime {
   #ttsProvider = 'official';
   #ttsSpeed = 1;
   #showThinking = false;
+  #reasoningEffort;
+  #lastEffortNotice;
   #ttsStreamId = null;
   #ttsStreamSequence = 0;
   #activeRun = null;
@@ -552,7 +554,7 @@ export class VoiceAgentRuntime {
         });
         if (resumed.accepted && command) {
           this.#host.machine.dispatch({ type: VoiceEvent.SPEECH_CAPTURED, reason: 'interrupt-with-command' });
-          this.#handleTranscript(command, this.#host.machine.epoch);
+          this.#handleTranscript(command, this.#host.machine.epoch, this.#reasoningEffort);
         } else if (resumed.accepted) this.#beginCapture();
       }
     } catch (error) {
@@ -980,6 +982,10 @@ export class VoiceAgentRuntime {
     if (event.type === 'tts-preview') return this.#previewVoice(event.stop);
     if (event.type === 'tts-download') return this.#host.ttsDownload.start();
     if (event.type === 'tts-cancel') return this.#host.ttsDownload.cancel();
+    if (event.type === 'reasoning-effort') {
+      if (['low', 'high', 'max'].includes(event.effort)) this.#reasoningEffort = event.effort;
+      return;
+    }
     if (event.type === 'thinking-enabled') {
       this.#showThinking = event.enabled === true;
       return;
@@ -1104,7 +1110,7 @@ export class VoiceAgentRuntime {
       return;
     }
     this.#chatMessage('user', input.trim(), 'text');
-    this.#textQueue.push(input.trim());
+    this.#textQueue.push({ text: input.trim(), reasoningEffort: this.#reasoningEffort });
     // A pending wake can otherwise block typing indefinitely in a noisy room.
     if (this.#pendingWake) {
       this.#pendingWake = false;
@@ -1130,7 +1136,8 @@ export class VoiceAgentRuntime {
       this.#host.overlay?.stopAudio();
     }
     this.#typed = { epoch: change.epoch, dismissed };
-    void this.#submitCommand(this.#textQueue.shift(), change.epoch);
+    const { text, reasoningEffort } = this.#textQueue.shift();
+    void this.#submitCommand(text, change.epoch, reasoningEffort);
     return true;
   }
 
@@ -1199,6 +1206,7 @@ export class VoiceAgentRuntime {
       return;
     }
 
+    const reasoningEffort = this.#reasoningEffort;
     this.#host.log.write('asr-start', { bytes: wav.byteLength, durationMs: event.durationMs ?? 0, reason: event.reason ?? 'unknown' });
     const abort = new AbortController();
     this.#asrAbort = abort;
@@ -1210,7 +1218,7 @@ export class VoiceAgentRuntime {
       const command = event.reason === 'post-interrupt'
         ? afterInterrupt(text, this.#interruptWords, event.matched, this.#voiceMatch)
         : text;
-      this.#handleTranscript(command, epoch);
+      this.#handleTranscript(command, epoch, reasoningEffort);
     } catch (error) {
       if (this.#disposed || abort.signal.aborted || this.#host.machine.epoch !== epoch) return;
       this.#asrAbort = null;
@@ -1222,7 +1230,7 @@ export class VoiceAgentRuntime {
     }
   }
 
-  #handleTranscript(text, epoch) {
+  #handleTranscript(text, epoch, reasoningEffort) {
     if (this.#disposed || this.#host.machine.epoch !== epoch) return;
     const result = routeTranscript(this.#host.machine, this.#voiceMatch, text, { epoch });
     if (result.kind === 'command') {
@@ -1232,7 +1240,7 @@ export class VoiceAgentRuntime {
       }
       this.#chatMessage('user', result.text, 'voice');
       this.#host.log.write('transcript-command', { characters: result.text.length });
-      void this.#submitCommand(result.text, this.#host.machine.epoch);
+      void this.#submitCommand(result.text, this.#host.machine.epoch, reasoningEffort);
       return;
     }
     if (result.kind === 'control') {
@@ -1296,7 +1304,7 @@ export class VoiceAgentRuntime {
     return true;
   }
 
-  async #taskCommand(intent, epoch) {
+  async #taskCommand(intent, epoch, reasoningEffort) {
     const isCurrent = () => !this.#disposed && this.#host.machine.epoch === epoch;
     try {
       let answer;
@@ -1316,9 +1324,9 @@ export class VoiceAgentRuntime {
         if (!isCurrent()) return;
         await this.#attachSessionToWorkspace(workspace, sessionId);
         if (!isCurrent()) return;
-        answer = await this.#tasks.start({ sessionId, text: intent.text, isCurrent });
+        answer = await this.#tasks.start({ sessionId, text: intent.text, isCurrent, reasoningEffort });
       } else {
-        answer = await this.#tasks.control(intent, isCurrent);
+        answer = await this.#tasks.control(intent, isCurrent, reasoningEffort);
       }
       if (!isCurrent() || !answer) return;
       if (typeof answer !== 'string') this.#playingReport = answer;
@@ -1335,9 +1343,9 @@ export class VoiceAgentRuntime {
     }
   }
 
-  async #submitCommand(text, epoch) {
+  async #submitCommand(text, epoch, reasoningEffort) {
     const intent = taskIntent(text);
-    if (intent) return this.#taskCommand(intent, epoch);
+    if (intent) return this.#taskCommand(intent, epoch, reasoningEffort);
     let sessionId;
     try {
       sessionId = await this.#ensureSession();
@@ -1353,14 +1361,29 @@ export class VoiceAgentRuntime {
     }
     if (this.#disposed || this.#host.machine.epoch !== epoch) return;
     if (this.#host.machine.state !== VoiceState.THINKING) return;
+    const messageId = randomUUID();
+    const run = {
+      sessionId, epoch, turn: null, reply: '', messageId, text, reasoningEffort,
+      submitted: false, usedTools: false, progress: new ChatProgress(),
+    };
+    this.#activeRun = run;
+    const isCurrent = () => !this.#disposed && this.#host.machine.epoch === epoch && this.#activeRun === run;
     try {
-      const messageId = randomUUID();
-      this.#activeRun = { sessionId, epoch, turn: null, reply: '', messageId, text, usedTools: false, progress: new ChatProgress() };
-      this.#host.agentBridge().submit(sessionId, text, { delivery: 'followup', messageId });
+      await this.#host.agentBridge().submit(sessionId, text, {
+        delivery: 'followup', messageId, reasoningEffort, isCurrent,
+        onSubmitting: () => { run.submitted = true; },
+        onEffortFallback: ({ requested, effective }) => {
+          if (!isCurrent()) return;
+          const notice = '当前模型无法应用 ' + requested + '，已沿用' + (effective ? ' ' + effective : '模型设置') + '。';
+          if (this.#lastEffortNotice !== notice) this.#chatMessage('notice', notice, 'status');
+          this.#lastEffortNotice = notice;
+        },
+      });
+      if (!run.submitted) return;
       this.#host.log.write('session-command-submitted', { sessionIdSuffix: sessionId.slice(-8), messageIdSuffix: String(messageId).slice(-8) });
     } catch (error) {
+      if (!isCurrent()) return;
       this.#activeRun = null;
-      if (this.#disposed || this.#host.machine.epoch !== epoch) return;
       this.#host.log.write('session-submit-failed', { code: error?.code ?? 'UNKNOWN', message: String(error?.message ?? error).slice(0, 400) });
       this.#fail('DSH_SUBMIT_FAILED', error, 'DSH 会话未能接收指令，查看诊断后重试');
     }
@@ -1648,7 +1671,7 @@ export class VoiceAgentRuntime {
     if (reason !== 'completed' && reason !== 'aborted') {
       this.#fail('DSH_TURN_FAILED', new Error('DSH turn ended: ' + reason), 'DSH 本轮未完成，查看诊断后重试');
     } else if (reason === 'completed' && run.reply === HANDOFF && !run.usedTools) {
-      void this.#taskCommand({ kind: 'start', text: run.text }, run.epoch);
+      void this.#taskCommand({ kind: 'start', text: run.text }, run.epoch, run.reasoningEffort);
     } else if (reason === 'completed' && run.reply && run.reply !== HANDOFF) {
       void this.#speakReply(run.reply, run.epoch, run.progress.text);
     } else {
@@ -1850,6 +1873,8 @@ export class VoiceAgentRuntime {
     this.#activeRun = null;
     if (!run) return;
     this.#progress(run, false);
+    // Resolving supported efforts can be interrupted before the message reaches DSH.
+    if (!run.submitted) return;
     try {
       this.#host.agentBridge().cancelRequest(run.sessionId, run.messageId);
     } catch (error) {

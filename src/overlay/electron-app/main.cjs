@@ -25,7 +25,7 @@ const HOST_MESSAGE_TYPES = new Set([
   'audio-chunk', 'audio-end', 'audio-stop', 'tts-status', 'tts-download-status', 'chat-progress', 'tts-preview-status',
 ]);
 const CLIENT_ACTION_TYPES = new Set([
-  'action', 'phrase-read', 'phrase-save', 'chat-submit', 'chat-enabled', 'chat-history', 'voice-replies-enabled', 'tts-provider', 'tts-download', 'tts-cancel', 'thinking-enabled',
+  'action', 'phrase-read', 'phrase-save', 'chat-submit', 'chat-enabled', 'chat-history', 'voice-replies-enabled', 'tts-provider', 'tts-download', 'tts-cancel', 'thinking-enabled', 'reasoning-effort',
   'utterance', 'capture-empty', 'capture-error', 'audio-ended', 'audio-error', 'kws-frame', 'layout', 'drag-overlay', 'tts-preview',
 ]);
 
@@ -109,6 +109,9 @@ function sanitizeClientMessage(value) {
   if (value.type === 'tts-preview') return { type: value.type, stop: value.stop === true };
   if (['chat-enabled', 'voice-replies-enabled', 'thinking-enabled'].includes(value.type)) {
     return typeof value.enabled === 'boolean' ? { type: value.type, enabled: value.enabled } : null;
+  }
+  if (value.type === 'reasoning-effort') {
+    return ['low', 'high', 'max'].includes(value.effort) ? { type: value.type, effort: value.effort } : null;
   }
   if (value.type === 'chat-history') return { type: 'chat-history' };
   if (value.type === 'chat-submit') {

@@ -63,8 +63,11 @@ export class DshAgentBridge {
    * but cannot know that a phrase was meant as a control.
    * @param {string} sessionId
    * @param {string} text
-   * @param {{delivery?: 'followup' | 'steer', messageId?: string}} [options]
-   * @returns {string} message id used for de-duplication in the host
+   * @param {{delivery?: 'followup' | 'steer', messageId?: string,
+   *   reasoningEffort?: 'low' | 'high' | 'max', isCurrent?: () => boolean,
+   *   onSubmitting?: () => void, onEffortFallback?: (info: object) => void}} [options]
+   * @returns {string | undefined | Promise<string | undefined>} Message id, or
+   *   undefined when cancelled. Model capability lookup is asynchronous.
    */
   submit(sessionId, text, options = {}) {
     if (typeof sessionId !== 'string' || sessionId.length === 0) {
@@ -76,6 +79,10 @@ export class DshAgentBridge {
     const delivery = options.delivery ?? 'followup';
     if (delivery !== 'followup' && delivery !== 'steer') {
       throw new AdapterError('INVALID_INPUT', "delivery 只能是 'followup' 或 'steer'。");
+    }
+    const requested = options.reasoningEffort;
+    if (requested !== undefined && !['low', 'high', 'max'].includes(requested)) {
+      throw new AdapterError('INVALID_INPUT', '推理强度只能是 low、high 或 max。');
     }
 
     const agent = this.agents.get(sessionId);
@@ -94,13 +101,56 @@ export class DshAgentBridge {
       content: [{ type: 'text', text }],
       source: { kind: 'user' },
     };
-    try {
-      if (delivery === 'steer') agent.steer(message);
-      else agent.followup(message);
-    } catch (cause) {
-      throw new AdapterError('AGENT_SUBMIT_FAILED', `语音消息未进入 DSH 会话：${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    const send = () => {
+      if (options.isCurrent && !options.isCurrent()) return;
+      try {
+        options.onSubmitting?.();
+        if (delivery === 'steer') agent.steer(message);
+        else agent.followup(message);
+      } catch (cause) {
+        throw new AdapterError('AGENT_SUBMIT_FAILED', `语音消息未进入 DSH 会话：${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+      }
+      return message.id;
+    };
+    // A steer belongs to the running turn and keeps its original selection.
+    if (requested === undefined || delivery === 'steer') return send();
+    return this.#submitWithEffort(agent, requested, options, send);
+  }
+
+  async #submitWithEffort(agent, requested, options, send) {
+    const current = agent.model?.current?.();
+    let reasoning;
+    if (!current?.provider || !current.model || typeof agent.model.select !== 'function') {
+      options.onEffortFallback?.({ requested, effective: current?.reasoningEffort });
+      return send();
     }
-    return message.id;
+    let supported = false;
+    try {
+      const llm = agent.ctx?.get?.('llm') ?? agent.ctx?.llm;
+      if (typeof llm?.resolveModelInfo === 'function') {
+        const info = await llm.resolveModelInfo(current.provider, current.model);
+        reasoning = info?.reasoning;
+        supported = reasoning?.efforts?.some(({ id }) => id === requested);
+      } else {
+        // Older agents may expose only the model selection API.
+        supported = true;
+      }
+    } catch {
+      // Preserve the existing choice if the capability lookup fails.
+    }
+    if (options.isCurrent && !options.isCurrent()) return;
+    const latest = agent.model.current();
+    // Selections are durable for future steps in this Session. Do not replace
+    // a model the user switched to during lookup or modify an active turn.
+    const sameRoute = latest?.provider === current.provider && latest?.model === current.model;
+    if (supported && sameRoute && agent.status !== 'running') {
+      // sessionController.selectModel also persists a global default.
+      if (requested !== latest.reasoningEffort) agent.model.select({ ...latest, reasoningEffort: requested });
+    } else {
+      const effective = latest?.reasoningEffort ?? (sameRoute ? reasoning?.defaultEffort : undefined);
+      if (effective !== requested) options.onEffortFallback?.({ requested, effective });
+    }
+    return send();
   }
 
   // A queued voice request may be behind a manually started turn. Remove

@@ -21,6 +21,49 @@ function save(key, value) {
   }
 }
 
+function initConversation(api) {
+  const fontKey = 'dsh-voice-agent.chat.font-size.v1';
+  const effortKey = 'dsh-voice-agent.reasoning-effort.v1';
+  const slider = document.querySelector('#chatFontSize');
+  const value = document.querySelector('#chatFontValue');
+  const saved = Number(read(fontKey));
+  if (Number.isInteger(saved) && saved >= Number(slider.min) && saved <= Number(slider.max)) {
+    slider.value = String(saved);
+  }
+  function renderFont() {
+    document.documentElement.style.setProperty('--chat-font-size', slider.value + 'px');
+    value.value = slider.value + ' px';
+    slider.setAttribute('aria-valuetext', slider.value + ' 像素');
+  }
+  renderFont();
+  slider.addEventListener('input', renderFont);
+  slider.addEventListener('change', () => save(fontKey, slider.value));
+  document.querySelector('#resetChatFont').addEventListener('click', () => {
+    slider.value = slider.defaultValue;
+    renderFont();
+    save(fontKey, slider.value);
+  });
+
+  const radios = [...document.querySelectorAll('#reasoningEffort input')];
+  const previous = read(effortKey);
+  const hint = document.querySelector('#effortHint');
+  function choose(radio) {
+    radio.checked = true;
+    hint.textContent = {
+      low: '适合快速问答和简单指令。从下一条消息或新后台任务生效。',
+      high: '适合日常分析与多步任务。从下一条消息或新后台任务生效。',
+      max: '适合复杂任务，可能耗时更长、消耗更多令牌。从下一条消息或新后台任务生效。',
+    }[radio.value];
+    api?.setReasoningEffort(radio.value);
+  }
+  choose(radios.find(radio => radio.value === previous) ?? radios.find(radio => radio.defaultChecked));
+  for (const radio of radios) radio.addEventListener('change', () => {
+    if (!radio.checked) return;
+    choose(radio);
+    save(effortKey, radio.value);
+  });
+}
+
 function initTabs() {
   const tabs = [...document.querySelectorAll('.settings-tabs [role="tab"]')];
   function select(active) {
@@ -212,6 +255,7 @@ function initAvatars(api, { bar, avatarFrame, avatarImage, avatarPicker }) {
 
 export function initSettings(api, elements) {
   initTabs();
+  initConversation(api);
   initAvatars(api, elements);
   const replies = document.querySelector('#voiceRepliesEnabled');
   const providers = document.querySelectorAll('#ttsProvider input');

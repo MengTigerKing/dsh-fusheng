@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-agent",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "UNLICENSED",
   "description": "Windows 悬浮语音助手，支持本地识别、语音播报、文字聊天和独立后台任务。语音会话和后台任务会自动启用完全权限。",
   "type": "module",

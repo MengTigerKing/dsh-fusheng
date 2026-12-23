@@ -24,6 +24,7 @@ export class BackgroundTasks {
   #disposed = false;
   #lastReport = null;
   #openTurns = new Map();
+  #preparing = new Set();
 
   constructor({ host, ctx, onReport, ensureAccess }) {
     this.#ensureAccess = ensureAccess;
@@ -97,7 +98,7 @@ export class BackgroundTasks {
     }
   }
 
-  async start({ sessionId, text, isCurrent }) {
+  async start({ sessionId, text, isCurrent, reasoningEffort }) {
     if (this.#tasks.has(sessionId)) throw new Error('duplicate task session');
     const number = this.#next++;
     const title = taskTitle(text);
@@ -109,26 +110,45 @@ export class BackgroundTasks {
     }
     if (this.#disposed || !isCurrent()) return;
     const job = { sessionId, number, title };
-    this.#submit(job, text);
+    if (!await this.#submit(job, text, reasoningEffort, isCurrent)) return;
     return '已提交到后台，' + label(job) + '。';
   }
 
-  #submit(job, text) {
+  async #submit(job, text, reasoningEffort, isCurrent) {
     const messageId = randomUUID();
     Object.assign(job, { messageId, state: 'queued', turn: null, reply: '' });
     this.#tasks.set(job.sessionId, job);
     this.#save();
+    this.#preparing.add(messageId);
     try {
-      this.#host.agentBridge().submit(job.sessionId, text, { messageId });
+      await this.#host.agentBridge().submit(job.sessionId, text, {
+        messageId, reasoningEffort,
+        isCurrent: () => !this.#disposed && isCurrent() && job.messageId === messageId && job.state === 'queued',
+        onSubmitting: () => this.#preparing.delete(messageId),
+        onEffortFallback: ({ requested, effective }) => this.#host.log.write('background-effort-fallback', {
+          number: job.number, requested, effective,
+        }),
+      });
+      if (this.#preparing.has(messageId)) {
+        if (job.messageId === messageId && job.state === 'queued') {
+          job.state = 'aborted';
+          this.#save();
+        }
+        return false;
+      }
       this.#host.log.write('background-submitted', { number: job.number, sessionIdSuffix: job.sessionId.slice(-8) });
+      return true;
     } catch (error) {
+      if (job.messageId !== messageId || job.state === 'aborted') return false;
       job.state = 'failed';
       this.#save();
       throw error;
+    } finally {
+      this.#preparing.delete(messageId);
     }
   }
 
-  async control(intent, isCurrent) {
+  async control(intent, isCurrent, reasoningEffort) {
     const jobs = [...this.#tasks.values()];
     const running = jobs.filter(active);
     if (intent.kind === 'list') {
@@ -144,6 +164,14 @@ export class BackgroundTasks {
     if (intent.number === undefined && running.length > 1) return '有多个任务，请说要取消的任务编号。';
     if (!job) return '没有找到对应的后台任务。';
     if (intent.kind === 'status') return label(job) + '，' + job.title + '，' + states[job.state] + '。';
+    // During capability lookup the message is not in DSH's inbox yet. Mark
+    // the cancellation synchronously so a resolving lookup cannot race it.
+    if (intent.kind === 'cancel' && job.state === 'queued' && this.#preparing.has(job.messageId)) {
+      if (!isCurrent() || this.#disposed) return;
+      job.state = 'aborted';
+      this.#save();
+      return label(job) + '已取消。';
+    }
     const agent = await this.#agent(job.sessionId);
     if (!isCurrent() || this.#disposed) return;
     if (!agent) return '暂时无法连接' + label(job) + '，请查看任务对话。';
@@ -161,7 +189,7 @@ export class BackgroundTasks {
       } else if (active(job) || (agent.status && agent.status !== 'idle')) {
         return label(job) + '暂时无法追加，请稍后再试。';
       } else {
-        this.#submit(job, intent.text);
+        if (!await this.#submit(job, intent.text, reasoningEffort, isCurrent)) return;
       }
       return '已补充到' + label(job) + '。';
     }

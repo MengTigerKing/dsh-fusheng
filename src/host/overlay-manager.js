@@ -314,7 +314,7 @@ export class OverlayManager extends EventEmitter {
       this.emit(message.type, { type: message.type });
       return;
     }
-    if (['action', 'phrase-read', 'phrase-save', 'chat-submit', 'chat-enabled', 'chat-history', 'voice-replies-enabled', 'tts-provider', 'thinking-enabled', 'tts-preview', 'qwen-audio',
+    if (['action', 'phrase-read', 'phrase-save', 'chat-submit', 'chat-enabled', 'chat-history', 'voice-replies-enabled', 'tts-provider', 'thinking-enabled', 'reasoning-effort', 'tts-preview', 'qwen-audio',
       'utterance', 'capture-empty', 'capture-error', 'audio-ended', 'audio-error', 'kws-frame'].includes(message.type)) {
       this.emit(message.type, message);
     }
