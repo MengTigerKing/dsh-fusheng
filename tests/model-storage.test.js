@@ -20,6 +20,7 @@ test('first enable creates the download folder and a reusable offline wake model
   const models = modelDirectories({ ...paths, prepare: true });
   assert.equal(models.tts, path.join(paths.root, 'tts'));
   assert.equal(existsSync(models.tts), true);
+  assert.equal(models.zonos3, path.join(paths.root, 'zonos3'));
   assert.equal(models.kws, path.join(paths.root, 'kws'));
   for (const [key, file] of Object.entries(expectedKwsFiles(models.kws))) {
     assert.deepEqual(readFileSync(file), readFileSync(expectedKwsFiles(kwsDirectory)[key]));
@@ -40,7 +41,10 @@ test('an inaccessible drive falls back to profile downloads and bundled wake', t
   assert.equal(fallback.tts, path.join(profile, 'voice', 'tts'));
   assert.equal(existsSync(fallback.tts), true);
   assert.equal(fallback.kws, kwsDirectory);
-  assert.deepEqual(modelDirectories({ profile, root: null, prepare: true }), fallback);
+  const isolated = modelDirectories({ profile, root: null, prepare: true });
+  assert.equal(isolated.tts, fallback.tts);
+  assert.equal(isolated.kws, fallback.kws);
+  assert.equal(isolated.zonos3, path.join(profile, 'voice', 'zonos3'));
 });
 
 test('existing custom wake files survive initialization and are never mixed with bundled weights', t => {

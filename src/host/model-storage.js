@@ -70,6 +70,7 @@ export function modelDirectories({
   prepare = false,
 } = {}) {
   return {
+    zonos3: path.join(root ?? path.join(profile, 'voice'), 'zonos3'),
     tts: ttsDirectory(root, path.join(profile, 'voice', 'tts'), prepare),
     kws: wakeDirectory(root, prepare),
   };

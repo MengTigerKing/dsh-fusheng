@@ -881,12 +881,10 @@ body:not(.native-overlay) .preview-stage:has(.sheet:not([hidden])) { min-height:
 #ttsProvider input { height: 16px; width: 16px; margin: 0; accent-color: #1876c9; }
 #ttsProvider span { font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 7px; }
 #ttsProvider small { font-weight: 400; margin-top: 0; font-size: 12px; }
-#ttsProvider label:has(#ttsQwenLocal:disabled) { cursor: not-allowed; color: #596575; }
-#localQwenGpuHint[data-error="true"] { color: #a63332; }
 .model-download:not([hidden]) { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
-#modelInfo { margin: 0; }
-#modelProgress { flex: 1; min-width: 32px; height: 7px; accent-color: #227ed3; }
-#modelAction {
+.model-download small { margin: 0; }
+.model-download progress { flex: 1; min-width: 32px; height: 7px; accent-color: #227ed3; }
+.model-download button {
   cursor: pointer;
   margin-left: auto;
   flex: none;
@@ -897,14 +895,16 @@ body:not(.native-overlay) .preview-stage:has(.sheet:not([hidden])) { min-height:
   border-radius: 15px;
   font-size: 13px;
 }
-#modelAction:enabled:hover { filter: brightness(1.08); }
-#modelAction:disabled { opacity: .6; cursor: wait; }
-#playbackPanel:has(#ttsQwen:checked) .playback-heading { min-height: 38px; }
+#playbackPanel:has(#ttsQwen:checked, #ttsZonos3:checked) .playback-heading { min-height: 38px; }
+.model-download button:enabled:hover { filter: brightness(1.08); }
+.model-download button:disabled { opacity: .6; cursor: wait; }
 #ttsOptions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 7px 16px; margin-top: 10px; }
 .qwen-key:not([hidden]), .qwen-voice:not([hidden]), .tts-speed, .tts-feedback { display: flex; align-items: center; gap: 9px; }
 .qwen-key { width: 100%; }
 .qwen-voice { flex: 1 1 176px; }
 #qwenOptions[hidden] + .qwen-voice { display: none; }
+#zonosOptions:not([hidden]) { display: flex; width: 100%; flex-wrap: wrap; gap: 7px 16px; }
+#zonosOptions .qwen-voice:last-child { flex-basis: 220px; }
 .tts-speed {
   flex: 2 1 280px;
   min-height: 32px;
@@ -949,7 +949,7 @@ body:not(.native-overlay) .preview-stage:has(.sheet:not([hidden])) { min-height:
 .qwen-key #qwenClear { color: #a33139; background: #ffffff65; }
 .tts-feedback { min-height: 42px; justify-content: space-between; }
 #ttsStatus { margin: 5px 0; line-height: 16px; }
-#ttsStatus[data-error="true"] { color: #a63332; }
+#ttsStatus[data-error="true"], #zonosInfo[data-error="true"] { color: #a63332; }
 #conversationPanel { padding: 0 20px 8px; }
 .font-row, .effort-row {
   display: flex;

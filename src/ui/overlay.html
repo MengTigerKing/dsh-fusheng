@@ -138,9 +138,9 @@
                 <input type="radio" id="ttsLocal" name="ttsProvider" value="local">
                 <span>本地 Matcha<small>离线 · 中英文</small></span>
               </label>
-              <label for="ttsQwenLocal">
-                <input type="radio" id="ttsQwenLocal" name="ttsProvider" value="qwen-local" disabled>
-                <span>本地千问<small id="localQwenGpuHint" role="status">正在检测显卡…</small></span>
+              <label for="ttsZonos3">
+                <input type="radio" id="ttsZonos3" name="ttsProvider" value="zonos3">
+                <span>本地 ZONOS3<small>预设音色 · 仅限本机</small></span>
               </label>
               <label for="ttsQwen">
                 <input type="radio" id="ttsQwen" name="ttsProvider" value="qwen">
@@ -156,6 +156,11 @@
               <progress id="modelProgress" aria-label="本地模型下载进度" max="100" hidden></progress>
               <button id="modelAction" type="button">下载模型</button>
             </div>
+            <div class="model-download" id="zonosDownload" hidden>
+              <small id="zonosInfo" role="status"></small>
+              <progress id="zonosProgress" aria-label="ZONOS3 模型下载进度" max="100" hidden></progress>
+              <button id="zonosAction" type="button">下载模型</button>
+            </div>
             <div id="ttsOptions" hidden>
               <div class="qwen-key" id="qwenOptions" hidden>
                 <input type="password" id="qwenKey" autocomplete="off" spellcheck="false" aria-label="阿里云百炼北京地域 API Key" aria-describedby="ttsStatus" placeholder="输入百炼 API Key（北京）">
@@ -166,12 +171,19 @@
                 <label for="qwenVoice">音色</label>
                 <select id="qwenVoice" disabled></select>
               </div>
-              <div class="qwen-voice" id="localQwenOptions" hidden>
-                <label for="localQwenVoice">音色</label>
-                <select id="localQwenVoice">
-                  <option value="en_voice">en_voice</option>
-                  <option value="cn_voice">cn_voice</option>
-                </select>
+              <div id="zonosOptions" hidden>
+                <div class="qwen-voice">
+                  <label for="zonosVoice">音色</label>
+                  <select id="zonosVoice"></select>
+                </div>
+                <div class="qwen-voice">
+                  <label for="zonosDevice">推理设备</label>
+                  <select id="zonosDevice" aria-describedby="ttsStatus">
+                    <option value="auto">自动（优先 GPU）</option>
+                    <option value="gpu">GPU</option>
+                    <option value="cpu">CPU</option>
+                  </select>
+                </div>
               </div>
               <div class="tts-speed">
                 <label for="ttsSpeed">语速</label>

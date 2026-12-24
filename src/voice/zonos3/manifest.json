@@ -1,0 +1,186 @@
+{
+  "server/LICENSE": {
+    "bytes": 10468,
+    "sha256": "3cc2aeaa1aba58eb57d8d539e79a9527dd128f7664ffa1a680be4d63e6813791"
+  },
+  "server/audiocpp_server.exe": {
+    "bytes": 48027648,
+    "sha256": "0291a7f6d19c642209b63c952ddfbb3126d26f02c0a39347b0cf4363475f3c01"
+  },
+  "server/ggml-base.dll": {
+    "bytes": 696832,
+    "sha256": "e1814c809e10c0c4852c76fb5faffb08a6197fa42473a25f423788e546ce1a00"
+  },
+  "server/ggml-cpu-alderlake.dll": {
+    "bytes": 881664,
+    "sha256": "943ee103da1a05ffb6dff64e40fee9f8760e062aade12fd42da2c2f867b730a6"
+  },
+  "server/ggml-cpu-cannonlake.dll": {
+    "bytes": 925184,
+    "sha256": "eb88c7b5094b4d782e39939d08efd2f724af46ad9aeaccb133c91b120f11332c"
+  },
+  "server/ggml-cpu-cascadelake.dll": {
+    "bytes": 922624,
+    "sha256": "3df0fb30c6c24cf7c29ad2dac9f5992b6754ae93349e24ca73ddc29e252ece74"
+  },
+  "server/ggml-cpu-haswell.dll": {
+    "bytes": 882688,
+    "sha256": "b53ab2124c5eec3a3a8a4d20c2ccd09de594b742c74b2fcdf98bb25c76edd4c4"
+  },
+  "server/ggml-cpu-icelake.dll": {
+    "bytes": 922624,
+    "sha256": "e8c91d5e3f9b7540f6b06277bde7ee0bf2608c84236763c55999219409eca86c"
+  },
+  "server/ggml-cpu-sandybridge.dll": {
+    "bytes": 854016,
+    "sha256": "e36cd8e3fab9414e8e4fa67ac185f8d7f802a6aed14cdb08e0cf893449edd09a"
+  },
+  "server/ggml-cpu-skylakex.dll": {
+    "bytes": 925184,
+    "sha256": "011dc4f8438f11989a6d2c08d39be55b6a892f6a9bbafcf31b31b2b8a4eb7166"
+  },
+  "server/ggml-cpu-sse42.dll": {
+    "bytes": 841216,
+    "sha256": "a8ad9e5e8f412aba899ca196eeef51a5d3032464135c6aebd695ff5ab26539b0"
+  },
+  "server/ggml-cpu-x64.dll": {
+    "bytes": 842752,
+    "sha256": "8016ac32aeba4231d5b8d79b82b8cb9aaf4855e135e71ef1c12f2ee855f309a7"
+  },
+  "server/ggml-vulkan.dll": {
+    "bytes": 57766912,
+    "sha256": "5993cf22da0a6420e292b414cd980de9cdb38d2b3ef96042ac727cc7f0354c18"
+  },
+  "server/ggml.dll": {
+    "bytes": 66560,
+    "sha256": "aeaf4aa01a57a3416e91a6340be1e1faa6a22354844467d5e29ea506a6266392"
+  },
+  "server/model_specs/zonos3.json": {
+    "bytes": 9418,
+    "sha256": "bdf5da75693f342e92aa2678852e3c4cf2edb05cb6ced3034593dbe2bbe4df95"
+  },
+  "server/msvcp140.dll": {
+    "bytes": 557728,
+    "sha256": "0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9"
+  },
+  "server/msvcp140_1.dll": {
+    "bytes": 35952,
+    "sha256": "bfad5aef4c63a669e3c140655cdfdf395b6c979b400a447bd5dcb65ed8826c3d"
+  },
+  "server/msvcp140_2.dll": {
+    "bytes": 280200,
+    "sha256": "3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9"
+  },
+  "server/msvcp140_atomic_wait.dll": {
+    "bytes": 50304,
+    "sha256": "640b2aefced484d0368eea5bdd06addd0658a3a70a49256e560d6923b404a479"
+  },
+  "server/msvcp140_codecvt_ids.dll": {
+    "bytes": 31872,
+    "sha256": "f2069a52880ec885ee7f0511186100eb7fada0411a2b4948fafea7735b878a18"
+  },
+  "server/vcomp140.dll": {
+    "bytes": 193152,
+    "sha256": "55aba23cdcd6484fbb06f4155b8ca75adfce7a881f10afd0c49457165e677164"
+  },
+  "server/vcruntime140.dll": {
+    "bytes": 124544,
+    "sha256": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066"
+  },
+  "server/vcruntime140_1.dll": {
+    "bytes": 49792,
+    "sha256": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f"
+  },
+  "server/vcruntime140_threads.dll": {
+    "bytes": 38528,
+    "sha256": "219915cf20822f34d5e7c1fdd4e21ae7f3396881096c51036225fb8f84b47afa"
+  },
+  "sox/LICENSE.GPL.txt": {
+    "bytes": 18326,
+    "sha256": "9f2e250993c6206fac643824e05e5a0d7d3e0895d9e09a5ce4b12bc2610afc11"
+  },
+  "sox/README.txt": {
+    "bytes": 8073,
+    "sha256": "abd41a4d33716d0880652802fbfa2f38c2da29b05919a160f62c2154341d7d85"
+  },
+  "sox/README.win32.txt": {
+    "bytes": 6010,
+    "sha256": "62d3273c2901648c74844e18436525bdf527a2357441e91a865f05b5b9f2a76c"
+  },
+  "sox/libflac-8.dll": {
+    "bytes": 284258,
+    "sha256": "2c154aeaad085e01361b967adfec84b63db76a82a45681b3e6cdfacb6088e369"
+  },
+  "sox/libgcc_s_sjlj-1.dll": {
+    "bytes": 474449,
+    "sha256": "2af381dbd5ea1a9a150307b1cba3a150321a3c3ff09fb6ead9bba1e880e03a64"
+  },
+  "sox/libgomp-1.dll": {
+    "bytes": 424566,
+    "sha256": "9dbbb0cb3f31ded7fbf51141a39578c0bc5cc85b83e9b6908657a6083948b9ba"
+  },
+  "sox/libid3tag-0.dll": {
+    "bytes": 73559,
+    "sha256": "4ec8e74cdd48a388a41f7f3ab2cea810a1661f47e79b6338192f000341f20af0"
+  },
+  "sox/libogg-0.dll": {
+    "bytes": 27423,
+    "sha256": "3262325b43b6f249831cc15428372a6daa34cf2459e66ed047dbbd9f00f49378"
+  },
+  "sox/libpng16-16.dll": {
+    "bytes": 211237,
+    "sha256": "22d46adb7927690eeeb1a27f9544108f7a1c66bf1daec90f3c41aa36e176920d"
+  },
+  "sox/libsox-3.dll": {
+    "bytes": 2349388,
+    "sha256": "240a7e47a4274908786220f1b92372ed1b5f2a1c29874292fad5e64f120d84b4"
+  },
+  "sox/libssp-0.dll": {
+    "bytes": 73555,
+    "sha256": "113da78ba0514b3947e0988376002c4d5f783d62d5058f99259771648f2e9138"
+  },
+  "sox/libvorbis-0.dll": {
+    "bytes": 171087,
+    "sha256": "03ae1625a47c1255d70e7d63ee42ef2483c7e2adc9a33d21f45799f323a530b4"
+  },
+  "sox/libvorbisenc-2.dll": {
+    "bytes": 567578,
+    "sha256": "3b809daf958b6dedeedbe05e91a0ac016b18c871b33dc98c728f8b3440874385"
+  },
+  "sox/libvorbisfile-3.dll": {
+    "bytes": 38203,
+    "sha256": "1a14d8b0749f66811dacb23b093d54d4ff88036d49fd017b0d98b21de7f9ef1d"
+  },
+  "sox/libwavpack-1.dll": {
+    "bytes": 157861,
+    "sha256": "9123e73f801629a8791c80d9dc5041ee23f7f1d9ed8510f2f758269159aa26b8"
+  },
+  "sox/libwinpthread-1.dll": {
+    "bytes": 54131,
+    "sha256": "036af4b9aed20a6bd8b1993f2e0a4789c2ba555c00c0b2d72a6d6a6b8c13ef68"
+  },
+  "sox/sox.exe": {
+    "bytes": 213624,
+    "sha256": "e0e3cdc4bcdfbb5b91ac8f53b024964d092f89ba90130ba74b223a1df11b5439"
+  },
+  "sox/zlib1.dll": {
+    "bytes": 85026,
+    "sha256": "189336a0cf1131d6a681e81b43385ade7252f7211df50774772d8c8ec40d5f8f"
+  },
+  "voices/longbaiquemo.npy": {
+    "bytes": 896,
+    "sha256": "584bdc879365c015a6993e08b37c61d59b85328fb7ea713329dc3cf3978eab48"
+  },
+  "voices/longbaixiuyun.npy": {
+    "bytes": 896,
+    "sha256": "ca405c01deb04af20312677d16ca0d3b3abbb7ab937e271c4034804af05fcc1e"
+  },
+  "voices/longbaiyunlin.npy": {
+    "bytes": 896,
+    "sha256": "9a1a9779574ab842f64b19237c88e300906080d2e971a570331ebe54282bccff"
+  },
+  "voices/longfengyutong.npy": {
+    "bytes": 896,
+    "sha256": "3dd5b309b6949599c12206998166cf827bf8e99f78a47ba26edc2758bff9b1e5"
+  }
+}

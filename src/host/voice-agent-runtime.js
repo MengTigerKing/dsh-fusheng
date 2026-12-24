@@ -6,6 +6,8 @@ import { BackgroundTasks } from './background-tasks.js';
 import { ChatProgress } from './chat-progress.js';
 import path from 'node:path';
 import { AdapterError } from '../adapters/errors.js';
+import { ZONOS_VOICES } from '../shared/zonos-voices.js';
+import { ZONOS_DEVICES } from '../shared/zonos-device.js';
 import { speechSpeed } from '../adapters/speech-speed.cjs';
 import { VoiceEvent } from '../core/state-machine.js';
 import { routeTranscript } from '../core/transcript-router.js';
@@ -83,7 +85,7 @@ export class VoiceAgentRuntime {
   #ttsAbort = null;
   #voiceRepliesEnabled = true;
   #ttsProvider = 'official';
-  #gpuCheckStarted = false;
+  #ttsStatusRequest = 0;
   #ttsSpeed = 1;
   #showThinking = false;
   #reasoningEffort;
@@ -165,6 +167,11 @@ export class VoiceAgentRuntime {
     };
     listen('overlay-action', (action) => { void this.#onAction(action); });
     listen('overlay-event', (event) => { void this.#onOverlayEvent(event); });
+    listen('zonos-download-status', status => {
+      if (this.#disposed) return;
+      this.#host.overlay?.send?.(status);
+      if (status.state === 'ready' && this.#ttsProvider === 'zonos3') void this.#sendTtsStatus('zonos3');
+    });
     listen('tts-download-status', status => {
       if (this.#disposed) return;
       this.#host.overlay?.send?.(status);
@@ -701,14 +708,16 @@ export class VoiceAgentRuntime {
     this.#acknowledgeMutedReports();
   }
 
-  #setTtsProvider({ provider, configured, keyError, changed, speed, localVoice }) {
-    if (!['official', 'local', 'qwen', 'qwen-local'].includes(provider)) return;
-    if (provider === 'qwen-local') {
-      if (localVoice !== undefined && !['en_voice', 'cn_voice'].includes(localVoice)) return;
+  #setTtsProvider({ provider, configured, keyError, changed, speed, localVoice, device = 'auto' }) {
+    if (!['official', 'local', 'qwen', 'zonos3'].includes(provider)) return;
+    if (provider === 'zonos3') {
+      if (!ZONOS_DEVICES.includes(device)) return;
+      if (localVoice !== undefined && !ZONOS_VOICES.includes(localVoice)) return;
       const adapter = this.#host.textToSpeechAdapter(provider);
-      localVoice ??= adapter.voice ?? 'en_voice';
-      if (adapter.voice !== localVoice) changed = true;
+      localVoice ??= adapter.voice ?? ZONOS_VOICES[0];
+      if (adapter.voice !== localVoice || adapter.device !== device) changed = true;
       adapter.voice = localVoice;
+      adapter.device = device;
     }
     if (provider === 'qwen') {
       const adapter = this.#host.textToSpeechAdapter(provider);
@@ -718,38 +727,35 @@ export class VoiceAgentRuntime {
     // Key and voice changes arrive separately, without playback preferences.
     if (speed !== undefined || provider !== this.#ttsProvider) this.#ttsSpeed = speechSpeed(speed);
     if (provider !== this.#ttsProvider || changed) {
-      const previous = this.#ttsProvider;
+      const leavingZonos = this.#ttsProvider === 'zonos3' && provider !== 'zonos3';
       this.#ttsProvider = provider;
       this.#finishPlayback();
-      if (previous === 'qwen-local' && previous !== provider) this.#host.releaseLocalQwen();
+      if (leavingZonos) this.#host.textToSpeechAdapter('zonos3').release();
     }
+    if (provider === 'zonos3') this.#host.overlay?.send?.(this.#host.zonosDownload.status());
     this.#host.overlay?.send?.(this.#host.ttsDownload.status());
-    this.#sendTtsStatus(provider);
-    if (!this.#gpuCheckStarted) {
-      this.#gpuCheckStarted = true;
-      void this.#host.qwenGpu.check().then(gpu => {
-        if (this.#disposed || this.#host.disposed) return;
-        this.#host.log.write('local-qwen-gpu', { gpu });
-        this.#sendTtsStatus(this.#ttsProvider);
-      });
-    }
+    void this.#sendTtsStatus(provider);
   }
 
-  #sendTtsStatus(provider) {
+  async #sendTtsStatus(provider) {
+    const request = ++this.#ttsStatusRequest;
     let available = false;
     let code;
     let localVoice;
+    let deviceInfo;
     try {
       const adapter = this.#host.textToSpeechAdapter(provider);
-      const status = adapter.status();
-      if (provider === 'qwen-local') {
+      const status = provider === 'zonos3' ? await adapter.check() : adapter.status();
+      if (provider === 'zonos3') {
         localVoice = adapter.voice;
         code = status.code;
+        deviceInfo = { device: adapter.device, activeDevice: status.activeDevice, managed: status.managed };
       }
       available = status.available && Number.isFinite(status.sampleRate);
     } catch { /* The official DSH read-aloud service can be disabled. */ }
-    this.#host.log.write('tts-provider', { provider, available, speed: this.#ttsSpeed, localVoice });
-    this.#host.overlay?.send?.({ type: 'tts-status', provider, available, localQwenGpu: this.#host.qwenGpu.state, code });
+    if (this.#disposed || this.#host.disposed || request !== this.#ttsStatusRequest) return;
+    this.#host.log.write('tts-provider', { provider, available, speed: this.#ttsSpeed, localVoice, ...deviceInfo, code });
+    this.#host.overlay?.send?.({ type: 'tts-status', provider, available, code, ...deviceInfo });
   }
 
   #synthesize(adapter, text, signal) {
@@ -771,7 +777,8 @@ export class VoiceAgentRuntime {
   #ttsUnavailable(code) {
     const provider = this.#ttsProvider;
     this.#host.overlay?.send?.({ type: 'tts-status', provider, available: false, code });
-    this.#chatMessage('notice', (provider === 'qwen' ? '千问' : provider === 'qwen-local' ? '本地千问' : '本地') + '语音暂不可用，已保留文字回复。请在设置中检查播报模型。', 'status');
+    const name = { qwen: '千问', zonos3: '本地 ZONOS3 ' }[provider] ?? '本地';
+    this.#chatMessage('notice', name + '语音暂不可用，已保留文字回复。请在设置中检查播报模型。', 'status');
   }
 
   #previewStatus(active, code) {
@@ -780,7 +787,7 @@ export class VoiceAgentRuntime {
 
   async #previewVoice(stop) {
     if (this.#ttsStreamId?.startsWith('preview-')) this.#finishPlayback();
-    if (stop || !['qwen', 'local', 'qwen-local'].includes(this.#ttsProvider)) return;
+    if (stop || !['qwen', 'local', 'zonos3'].includes(this.#ttsProvider)) return;
     if (this.#ttsStreamId || ![VoiceState.IDLE, VoiceState.DISMISSED].includes(this.#host.state)) {
       return this.#previewStatus(false, 'BUSY');
     }
@@ -1016,8 +1023,12 @@ export class VoiceAgentRuntime {
     if (event.type === 'voice-replies-enabled') return this.#setVoiceRepliesEnabled(event.enabled);
     if (event.type === 'tts-provider') return this.#setTtsProvider(event);
     if (event.type === 'tts-preview') return this.#previewVoice(event.stop);
-    if (event.type === 'tts-download') return this.#host.ttsDownload.start();
-    if (event.type === 'tts-cancel') return this.#host.ttsDownload.cancel();
+    if (event.type === 'tts-download' || event.type === 'tts-cancel') {
+      if (event.provider !== undefined && !['local', 'zonos3'].includes(event.provider)) return;
+      const download = event.provider === 'zonos3' ? this.#host.zonosDownload : this.#host.ttsDownload;
+      if (event.type === 'tts-cancel') return download.cancel();
+      return download.start();
+    }
     if (event.type === 'reasoning-effort') {
       if (['low', 'high', 'max'].includes(event.effort)) this.#reasoningEffort = event.effort;
       return;
@@ -2022,6 +2033,7 @@ export class VoiceAgentRuntime {
     this.#disposed = true;
     clearTimeout(this.#wakeTimer);
     this.#host.ttsDownload?.cancel();
+    this.#host.zonosDownload?.cancel();
     this.#clearRelisten();
     this.#tasks.dispose();
     this.#resetInterruptMonitor();

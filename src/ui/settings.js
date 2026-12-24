@@ -1,3 +1,5 @@
+import { ZONOS_VOICE_LABELS, ZONOS_VOICES } from '../shared/zonos-voices.js';
+import { ZONOS_DEVICES } from '../shared/zonos-device.js';
 import { QWEN_KEY_ERRORS } from '../shared/qwen-key-errors.js';
 
 // Keep the previous upload when switching to a built-in avatar.
@@ -5,7 +7,8 @@ const AVATAR_STORAGE_KEY = 'dsh-voice-agent.avatar.v1';
 const SELECTION_KEY = 'dsh-voice-agent.avatar-choice.v1';
 const REPLIES_KEY = 'dsh-voice-agent.voice-replies.v1';
 const PROVIDER_KEY = 'dsh-voice-agent.tts-provider.v1';
-const LOCAL_QWEN_VOICE_KEY = 'dsh-voice-agent.qwen-local.voice.v1';
+const ZONOS_VOICE_KEY = 'dsh-voice-agent.zonos3.voice.v1';
+const ZONOS_DEVICE_KEY = 'dsh-voice-agent.zonos3.device.v1';
 const speedKey = provider => 'dsh-voice-agent.tts-speed.' + provider + '.v1';
 const hoverHint = '鼠标移入悬浮窗时播放';
 const presetNames = { portrait: ['窗边', '夜景', '眨眼', '端茶'], chibi: ['挥手', '比心', '干饭', '拍手'] };
@@ -266,25 +269,31 @@ export function initSettings(api, elements) {
   const info = document.querySelector('#modelInfo');
   const progress = document.querySelector('#modelProgress');
   const local = document.querySelector('#ttsLocal');
-  const localQwen = document.querySelector('#ttsQwenLocal');
-  const gpuHint = document.querySelector('#localQwenGpuHint');
-  if (!api) gpuHint.textContent = '需在桌面版检测显卡';
   const saved = read(PROVIDER_KEY);
   const qwen = document.querySelector('#qwenOptions');
   const input = document.querySelector('#qwenKey');
   const saveKey = document.querySelector('#qwenSave');
   const clearKey = document.querySelector('#qwenClear');
   const voice = document.querySelector('#qwenVoice');
-  const localOptions = document.querySelector('#localQwenOptions');
-  const localVoice = document.querySelector('#localQwenVoice');
-  localVoice.value = read(LOCAL_QWEN_VOICE_KEY) === 'cn_voice' ? 'cn_voice' : 'en_voice';
+  const zonosOptions = document.querySelector('#zonosOptions');
+  const zonosVoice = document.querySelector('#zonosVoice');
+  for (const id of ZONOS_VOICES) zonosVoice.add(new Option(ZONOS_VOICE_LABELS[id], id));
+  const savedVoice = read(ZONOS_VOICE_KEY);
+  zonosVoice.value = ZONOS_VOICES.includes(savedVoice) ? savedVoice : ZONOS_VOICES[0];
+  const zonosDevice = document.querySelector('#zonosDevice');
+  const savedDevice = read(ZONOS_DEVICE_KEY);
+  zonosDevice.value = ZONOS_DEVICES.includes(savedDevice) ? savedDevice : 'auto';
+  const zonosDownload = document.querySelector('#zonosDownload');
+  const zonosInfo = document.querySelector('#zonosInfo');
+  const zonosProgress = document.querySelector('#zonosProgress');
+  const zonosAction = document.querySelector('#zonosAction');
+  let zonosState = '';
+  let zonosStatus;
   const options = document.querySelector('#ttsOptions');
   const speed = document.querySelector('#ttsSpeed');
   const speedValue = document.querySelector('#ttsSpeedValue');
-  const speeds = { official: 1, local: 1, qwen: 1, 'qwen-local': 1 };
-  const localQwenReady = '已找到本机接口 · 首次试听需要加载模型';
-  let localQwenAvailable = false;
-  for (const id of ['local', 'qwen', 'qwen-local']) {
+  const speeds = { official: 1, local: 1, qwen: 1, zonos3: 1 };
+  for (const id of ['local', 'qwen', 'zonos3']) {
     const value = Number(read(speedKey(id)));
     if (value >= Number(speed.min) && value <= Number(speed.max)) speeds[id] = value;
   }
@@ -293,20 +302,29 @@ export function initSettings(api, elements) {
   let keyProblem = '';
   let testing = false;
   let updating = false;
-  let provider = ['local', 'qwen', 'qwen-local'].includes(saved) ? saved : 'official';
+  // Older builds may have saved a retired offline provider. Keep those replies local.
+  let provider = Object.hasOwn(speeds, saved) ? saved : saved ? 'local' : 'official';
   let firstCheck = !saved;
   let modelState = '';
   const errors = {
     invalid: '格式不正确，请粘贴完整的 sk- 或 sk-ws- 密钥，密钥中间不能有空格或换行',
     ...QWEN_KEY_ERRORS,
     voice: '该音色暂不可用，请重新选择',
-    LOCAL_QWEN_GPU_CHECKING: '正在检测显卡…',
-    LOCAL_QWEN_GPU_MISSING: '未检测到可用显卡，本地千问已禁用。可改用本地 Matcha。',
-    LOCAL_QWEN_GPU_UNKNOWN: '显卡检测失败，请检查驱动后重启插件，或改用本地 Matcha。',
-    LOCAL_QWEN_HOME: '请将 DSH_QWEN_TTS_HOME 设为本机语音引擎目录，重启 DSH 后再试。',
-    LOCAL_QWEN_MISSING: '未找到 qwen-local.py 或 Python，请检查本机语音引擎目录。',
-    LOCAL_QWEN_FAILED: '本地千问合成失败，请检查模型和语音环境',
-    LOCAL_QWEN_TIMEOUT: '本地千问合成超时，请重试',
+    ZONOS3_CHECKING: '正在检查本地 ZONOS3…',
+    ZONOS3_GPU: 'GPU 不可用，请切换到 CPU 或自动模式。',
+    ZONOS3_CPU: 'CPU 模式启动失败，请检查模型或切换到自动模式。',
+    ZONOS3_EXTERNAL: '下载本地模型后可手动选择设备。使用外部服务请选自动。',
+    ZONOS3_MODEL: '请先下载 ZONOS3 模型。',
+    ZONOS3_RUNTIME: 'ZONOS3 运行文件不可用，请重新安装插件。',
+    ZONOS3_DOWNLOAD_DISK: '磁盘空间不足，请清理后重试。',
+    ZONOS3_DOWNLOAD_TARGET: '模型目录已存在，请备份并移走不完整的模型后重试。',
+    ZONOS3_DOWNLOAD_INTEGRITY: '模型文件校验失败，请重新下载。',
+    ZONOS3_OFFLINE: '请检查本地 ZONOS3 语音包或本机服务。当前仅显示文字。',
+    ZONOS3_PACKAGE: 'ZONOS3 语音包校验失败，请重新安装。',
+    ZONOS3_VOICE: '缺少预设音色，请安装完整的 ZONOS3 语音包。',
+    ZONOS3_FAILED: '本地 ZONOS3 合成失败，请检查服务后重试。当前仅显示文字。',
+    ZONOS3_TEMPO: '本地 ZONOS3 音频处理失败，请检查 SoX 是否可用。',
+    ZONOS3_TIMEOUT: '本地 ZONOS3 合成超时，请稍后重试。当前仅显示文字。',
     QWEN_AUTH: '鉴权失败，请检查北京地域的 API Key 和模型权限',
     QWEN_RATE: '千问额度不足或请求过于频繁，请检查百炼用量',
     QWEN_TIMEOUT: '千问响应超时，请稍后重试',
@@ -324,17 +342,25 @@ export function initSettings(api, elements) {
     note(configured ? '密钥已加密保存 · 试听和播报将发送文字至百炼并按量计费'
       : '保存密钥后可选音色。试听和播报使用百炼额度。');
   }
+  function showZonosStatus() {
+    if (!zonosStatus) return note(errors.ZONOS3_CHECKING);
+    const { available, code, activeDevice, managed } = zonosStatus;
+    if (code === 'ZONOS3_MODEL' && zonosState === 'downloading') return note('下载完成后会自动加载模型。');
+    if (code === 'ZONOS3_MODEL' && zonosState === 'error') return note('当前仅显示文字。');
+    if (!available) return note(errors[code] ?? errors.ZONOS3_FAILED, code !== 'ZONOS3_CHECKING');
+    const device = activeDevice === 'gpu' ? 'GPU' : activeDevice === 'cpu' ? 'CPU' : '';
+    const source = managed === false ? '本机外部服务已连接' : '本地 ZONOS3 已就绪';
+    note(device ? source + ' · ' + device : source);
+  }
   function refreshOptions() {
     options.hidden = provider === 'official';
     qwen.hidden = provider !== 'qwen';
-    localOptions.hidden = provider !== 'qwen-local';
-    download.hidden = !modelState || modelState === 'ready' || (['qwen', 'qwen-local'].includes(provider) && modelState !== 'downloading');
+    zonosOptions.hidden = provider !== 'zonos3';
+    zonosDownload.hidden = provider !== 'zonos3' || !zonosState || zonosState === 'ready';
+    download.hidden = !modelState || modelState === 'ready' || (['qwen', 'zonos3'].includes(provider) && modelState !== 'downloading');
     preview.hidden = provider === 'official';
     preview.textContent = testing ? '停止试听' : '试听';
-    const blocked = provider === 'qwen-local' && localQwen.disabled;
-    speed.disabled = blocked;
-    localVoice.disabled = localQwen.disabled;
-    const ready = provider === 'qwen-local' ? !blocked && localQwenAvailable
+    const ready = provider === 'zonos3' ? zonosStatus?.available
       : provider === 'qwen' ? configured && !input.value : modelState === 'ready';
     preview.disabled = !api || (!testing && (updating || !ready));
     saveKey.disabled = !api || updating || !input.value.trim();
@@ -387,14 +413,19 @@ export function initSettings(api, elements) {
   saveKey.addEventListener('click', () => editQwen('save', input.value));
   clearKey.addEventListener('click', () => editQwen('clear'));
   voice.addEventListener('change', () => editQwen('voice', voice.value));
-  localVoice.addEventListener('change', () => {
-    if (provider !== 'qwen-local') return;
-    save(LOCAL_QWEN_VOICE_KEY, localVoice.value);
-    localQwenAvailable = false;
+  zonosVoice.addEventListener('change', () => {
+    if (provider !== 'zonos3') return;
+    save(ZONOS_VOICE_KEY, zonosVoice.value);
+    syncProvider();
+  });
+  zonosDevice.addEventListener('change', () => {
+    if (provider !== 'zonos3' || !ZONOS_DEVICES.includes(zonosDevice.value)) return;
+    save(ZONOS_DEVICE_KEY, zonosDevice.value);
     syncProvider();
   });
   function sendProvider() {
-    api?.setTtsProvider(provider, speeds[provider], provider === 'qwen-local' ? localVoice.value : undefined);
+    if (provider === 'zonos3') api?.setTtsProvider(provider, speeds[provider], zonosVoice.value, zonosDevice.value);
+    else api?.setTtsProvider(provider, speeds[provider]);
   }
   function showSpeed() {
     const value = speed.valueAsNumber;
@@ -422,6 +453,7 @@ export function initSettings(api, elements) {
   });
   for (const node of [panel, sheet]) onHidden.observe(node, { attributes: true, attributeFilter: ['hidden'] });
   function syncProvider() {
+    zonosStatus = undefined;
     speed.value = speeds[provider];
     showSpeed();
     refreshOptions();
@@ -459,6 +491,32 @@ export function initSettings(api, elements) {
     if (preferInstalled) choose('local');
     else if (ready && previous && previous !== 'ready') syncProvider();
   }
+  function showZonosDownload({ state, percent, bytes, total, code }) {
+    const changed = state !== zonosState;
+    zonosState = state;
+    const busy = state === 'downloading';
+    const ratio = percent ?? (total > 0 ? 100 * bytes / total : undefined);
+    zonosProgress.hidden = !busy;
+    if (Number.isFinite(ratio)) zonosProgress.value = Math.floor(Math.min(100, Math.max(0, ratio)));
+    else zonosProgress.removeAttribute('value');
+    zonosAction.disabled = !api;
+    zonosAction.textContent = busy ? '取消' : state === 'error' ? '重试' : '下载模型';
+    zonosInfo.dataset.error = String(state === 'error');
+    zonosInfo.textContent = busy ? '正在下载 ZONOS3' + (Number.isFinite(ratio) ? ' · ' + zonosProgress.value + '%' : '…')
+      : state === 'error' ? errors[code] ?? 'ZONOS3 下载失败，请检查网络后重试。'
+      : state === 'cancelled' ? '已取消 ZONOS3 下载'
+      : 'ZONOS3 本地模型' + (total > 0 ? ' · 约 ' + (total / 1e9).toFixed(2) + ' GB' : '');
+    if (!changed) return;
+    if (state === 'ready') zonosStatus = undefined;
+    refreshOptions();
+    if (provider === 'zonos3' && !testing) showZonosStatus();
+  }
+  zonosAction.addEventListener('click', () => {
+    if (!api || provider !== 'zonos3' || zonosAction.disabled) return;
+    zonosAction.disabled = true;
+    if (zonosState === 'downloading') api.cancelTtsDownload('zonos3');
+    else api.downloadTts('zonos3');
+  });
   action.addEventListener('click', () => {
     if (!api || action.disabled) return;
     action.disabled = true;
@@ -467,43 +525,32 @@ export function initSettings(api, elements) {
   });
   api?.onMessage(message => {
     if (message.type === 'tts-download-status') return showDownload(message);
+    if (message.type === 'zonos-download-status') return showZonosDownload(message);
     if (message.type === 'tts-preview-status') {
       testing = message.active;
       refreshOptions();
       if (provider === 'qwen' && keyProblem && !configured) return qwenHint();
       if (message.code) note(errors[message.code] ?? '试听失败，请检查语音服务', true);
-      else if (testing) note(provider === 'qwen-local' ? '正在试听本地千问…' : '正在试听…');
-      else if (provider === 'qwen-local') note(localQwenReady);
+      else if (testing) note('正在试听…');
+      else if (provider === 'zonos3') showZonosStatus();
       else if (provider === 'qwen') qwenHint();
       else if (provider === 'local') note('本地模型已就绪 · 中文 Baker / 英文 LJSpeech');
       return;
     }
     if (message.type !== 'tts-status') return;
-    // The hardware warning must also be visible while another provider is in use.
-    if (message.localQwenGpu) {
-      const gpu = message.localQwenGpu;
-      localQwen.disabled = gpu !== 'ready';
-      gpuHint.dataset.error = String(gpu === 'missing' || gpu === 'unknown');
-      gpuHint.textContent = gpu === 'ready' ? '需本机引擎'
-        : gpu === 'checking' ? '正在检测显卡…'
-        : gpu === 'missing' ? '未检测到可用显卡' : '显卡检测失败';
-      localQwen.closest('label').title = localQwen.disabled
-        ? errors['LOCAL_QWEN_GPU_' + gpu.toUpperCase()] : '';
-    }
     if (message.provider !== provider) return;
+    if (provider === 'zonos3') {
+      if (message.device && message.device !== zonosDevice.value) return;
+      zonosStatus = message;
+      refreshOptions();
+      if (!testing) showZonosStatus();
+      return;
+    }
     if (provider === 'qwen') {
       if (updating) return;
       if (keyProblem && !configured) return qwenHint();
       if (message.code) note(errors[message.code] ?? errors.QWEN_FAILED, true);
       else if (!testing) qwenHint();
-      return;
-    }
-    if (provider === 'qwen-local') {
-      localQwenAvailable = message.available || ['LOCAL_QWEN_FAILED', 'LOCAL_QWEN_TIMEOUT'].includes(message.code);
-      refreshOptions();
-      if (!testing) note(message.available ? localQwenReady
-        : errors[message.code] ?? (message.code ? errors.LOCAL_QWEN_FAILED : errors.LOCAL_QWEN_MISSING),
-        !message.available && message.code !== 'LOCAL_QWEN_GPU_CHECKING');
       return;
     }
     status.dataset.error = String(!message.available);

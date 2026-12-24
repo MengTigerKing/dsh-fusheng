@@ -27,13 +27,20 @@ contextBridge.exposeInMainWorld('voiceAgentOverlay', Object.freeze({
   setVoiceRepliesEnabled(enabled) {
     if (typeof enabled === 'boolean') send({ type: 'voice-replies-enabled', enabled });
   },
-  setTtsProvider(provider, speed, localVoice) {
-    if (['official', 'local', 'qwen', 'qwen-local'].includes(provider)) send({ type: 'tts-provider', provider, speed, localVoice });
+  setTtsProvider(provider, speed, localVoice, device = 'auto') {
+    if (provider === 'zonos3') send({ type: 'tts-provider', provider, speed, localVoice, device });
+    else if (['official', 'local', 'qwen'].includes(provider)) send({ type: 'tts-provider', provider, speed });
   },
   qwenSettings(action, value) { return ipcRenderer.invoke('voice-agent:qwen', action, value); },
   previewTts(stop = false) { send({ type: 'tts-preview', stop }); },
-  downloadTts() { send({ type: 'tts-download' }); },
-  cancelTtsDownload() { send({ type: 'tts-cancel' }); },
+  downloadTts(provider) {
+    if (provider === undefined) send({ type: 'tts-download' });
+    else if (provider === 'zonos3') send({ type: 'tts-download', provider });
+  },
+  cancelTtsDownload(provider) {
+    if (provider === undefined) send({ type: 'tts-cancel' });
+    else if (provider === 'zonos3') send({ type: 'tts-cancel', provider });
+  },
   setReasoningEffort(effort) {
     if (['low', 'high', 'max'].includes(effort)) send({ type: 'reasoning-effort', effort });
   },

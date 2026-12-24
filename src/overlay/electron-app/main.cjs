@@ -11,6 +11,8 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, ipcMain, screen, session, safeStorage } = require('electron');
 const { createQwen } = require('./qwen.cjs');
+const { ZONOS_VOICES } = require('../../shared/zonos-voices.js');
+const { ZONOS_DEVICES } = require('../../shared/zonos-device.js');
 const { loadAvatarPreset } = require('./avatar-presets.cjs');
 const { speechSpeed } = require('../../adapters/speech-speed.cjs');
 
@@ -22,6 +24,7 @@ const VALID_STATES = new Set([
 const HOST_MESSAGE_TYPES = new Set([
   'wake-status',
   'state', 'phrase-settings', 'chat-message', 'chat-history', 'chat-notice', 'capture-start', 'capture-yield', 'capture-cancel', 'capture-finish', 'wake-start', 'wake-stop',
+  'zonos-download-status',
   'audio-chunk', 'audio-end', 'audio-stop', 'tts-status', 'tts-download-status', 'chat-progress', 'tts-preview-status',
 ]);
 const CLIENT_ACTION_TYPES = new Set([
@@ -85,7 +88,10 @@ function sanitizeClientMessage(value) {
     return { type: value.type, x, y, right, finished };
   }
   if (value.type === 'phrase-read') return { type: value.type };
-  if (value.type === 'tts-download' || value.type === 'tts-cancel') return { type: value.type };
+  if (value.type === 'tts-download' || value.type === 'tts-cancel') {
+    if (value.provider === undefined) return { type: value.type };
+    return value.provider === 'zonos3' ? { type: value.type, provider: 'zonos3' } : null;
+  }
   if (value.type === 'phrase-save') {
     const phrases = {};
     for (const key of ['wakeWords', 'interruptWords', 'dismissWords']) {
@@ -96,11 +102,15 @@ function sanitizeClientMessage(value) {
     return { type: value.type, phrases };
   }
   if (value.type === 'tts-provider') {
-    if (!['official', 'local', 'qwen', 'qwen-local'].includes(value.provider)) return null;
-    if (value.provider === 'qwen-local' && !['en_voice', 'cn_voice'].includes(value.localVoice)) return null;
-    selectedProvider = value.provider;
+    if (!['official', 'local', 'qwen', 'zonos3'].includes(value.provider)) return null;
     const selection = { type: value.type, provider: value.provider, speed: speechSpeed(value.speed) };
-    if (value.provider === 'qwen-local') selection.localVoice = value.localVoice;
+    if (value.provider === 'zonos3') {
+      const device = value.device === undefined ? 'auto' : value.device;
+      if (!ZONOS_VOICES.includes(value.localVoice) || !ZONOS_DEVICES.includes(device)) return null;
+      selection.localVoice = value.localVoice;
+      selection.device = device;
+    }
+    selectedProvider = value.provider;
     if (value.provider === 'qwen') {
       const result = qwen.settings('read');
       selection.configured = result.configured;

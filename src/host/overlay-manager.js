@@ -311,7 +311,8 @@ export class OverlayManager extends EventEmitter {
       return;
     }
     if (message.type === 'tts-download' || message.type === 'tts-cancel') {
-      this.emit(message.type, { type: message.type });
+      if (message.provider === 'zonos3') this.emit(message.type, { type: message.type, provider: 'zonos3' });
+      else if (message.provider === undefined) this.emit(message.type, { type: message.type });
       return;
     }
     if (['action', 'phrase-read', 'phrase-save', 'chat-submit', 'chat-enabled', 'chat-history', 'voice-replies-enabled', 'tts-provider', 'thinking-enabled', 'reasoning-effort', 'tts-preview', 'qwen-audio',

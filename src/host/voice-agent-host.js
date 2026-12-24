@@ -6,14 +6,14 @@ import { VoiceStateMachine } from '../core/state-machine.js';
 import { OfficialSpeechToTextAdapter } from '../adapters/speech-to-text-official.js';
 import { OfficialTextToSpeechAdapter } from '../adapters/text-to-speech-official.js';
 import { LocalTextToSpeechAdapter } from '../adapters/text-to-speech-local.js';
-import { LocalQwenAdapter } from '../adapters/text-to-speech-qwen-local.js';
-import { QwenGpu } from '../adapters/qwen-gpu.js';
+import { Zonos3Adapter } from '../adapters/text-to-speech-zonos3.js';
 import { QwenTextToSpeechAdapter } from '../adapters/text-to-speech-qwen.js';
 import { DshAgentBridge } from '../adapters/agent-bridge.js';
 import { AdapterError } from '../adapters/errors.js';
 import { OverlayManager, resolveElectronExecutable } from './overlay-manager.js';
 import { RuntimeLog } from './runtime-log.js';
 import { TtsDownload } from './tts-download.js';
+import { ZonosDownload } from './zonos-download.js';
 import { modelDirectories } from './model-storage.js';
 
 const SERVICE_NAMES = Object.freeze({
@@ -38,26 +38,28 @@ export class VoiceAgentHost extends EventEmitter {
   #stateUnsubscribe = null;
   #wakeWordAvailable = false;
   #localTts = null;
-  #localQwen = null;
+  #zonos3 = null;
+  #zonosDirectory;
   #ttsDirectory;
   #qwenTts = new QwenTextToSpeechAdapter(() => this.overlay);
 
-  constructor(ctx, { config, downloadWorkerFactory, prepareModels = false, qwenGpu = new QwenGpu() } = {}) {
+  constructor(ctx, { config, downloadWorkerFactory, prepareModels = false } = {}) {
     super();
     if (!ctx || typeof ctx.get !== 'function') {
       throw new AdapterError('INVALID_HOST', 'VoiceAgentHost 需要带 get() 的 DSH Cordis 上下文。');
     }
     this.#ctx = ctx;
-    this.qwenGpu = qwenGpu;
     const settings = createConfig(config);
     const models = modelDirectories({ profile: path.dirname(settings.agent.stateFile), prepare: prepareModels });
     this.#ttsDirectory = models.tts;
+    this.#zonosDirectory = models.zonos3;
     this.config = settings;
     if (!config?.wake?.assetDirectory && settings.wake.assetDirectory !== models.kws) {
       this.config = createConfig({ ...settings, wake: { ...settings.wake, assetDirectory: models.kws } });
     }
     this.machine = new VoiceStateMachine();
     this.log = new RuntimeLog(path.join(path.dirname(this.config.agent.stateFile), 'runtime.log'));
+    this.zonosDownload = new ZonosDownload(models.zonos3, status => this.emit('zonos-download-status', status));
     this.ttsDownload = new TtsDownload({
       directory: this.#ttsDirectory,
       workerFactory: downloadWorkerFactory,
@@ -103,14 +105,9 @@ export class VoiceAgentHost extends EventEmitter {
     });
   }
 
-  releaseLocalQwen() {
-    this.#localQwen?.dispose();
-    this.#localQwen = null;
-  }
-
   textToSpeechAdapter(provider = 'official') {
     if (this.#disposed) throw new AdapterError('HOST_DISPOSED', 'VoiceAgentHost 已释放。');
-    if (provider === 'qwen-local') return this.#localQwen ??= new LocalQwenAdapter({ gpu: this.qwenGpu });
+    if (provider === 'zonos3') return this.#zonos3 ??= new Zonos3Adapter({ directory: this.#zonosDirectory });
     if (provider === 'qwen') return this.#qwenTts;
     if (provider === 'local') {
       return this.#localTts ??= new LocalTextToSpeechAdapter({
@@ -216,7 +213,8 @@ export class VoiceAgentHost extends EventEmitter {
     if (this.#disposed) return;
     this.#disposed = true;
     this.ttsDownload.dispose();
-    this.releaseLocalQwen();
+    this.zonosDownload.dispose();
+    this.#zonos3?.dispose();
     this.#localTts?.dispose();
     this.#localTts = null;
     this.#stateUnsubscribe?.();
