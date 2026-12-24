@@ -12,7 +12,7 @@ import { ZONOS_DEVICES } from '../shared/zonos-device.js';
 import { AdapterError } from './errors.js';
 
 const bundledRoot = fileURLToPath(new URL('../voice/zonos3/', import.meta.url));
-const runtimeHash = 'e77ffe596bfbc218b9550a22c56ca1a0e9d7aa92fd98bafe4019501fadd1c1a4';
+const runtimeHash = '073203ab9d793227932e5733359ee43a4385f0c533eba04d3e67c1c8d4df1d5b';
 
 // Pin the file list independently of the downloaded package.
 const manifestHashes = new Set([
@@ -71,7 +71,7 @@ export class ZonosRuntime {
 
   get installed() { return hasZonosModel(this.#directory) || existsSync(this.#legacy); }
   get #root() { return hasZonosModel(this.#directory) ? bundledRoot : this.#legacy; }
-  get voices() { return path.join(this.#root, 'voices'); }
+  get voices() { return path.join(bundledRoot, 'voices'); }
   get sox() { return path.join(this.#root, 'sox', 'sox.exe'); }
 
   start() {

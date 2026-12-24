@@ -150,7 +150,7 @@ export class LocalTextToSpeechAdapter {
     }
   }
 
-  async *synthesize(text, { signal, speed } = {}) {
+  async *synthesize(text, { signal, speed, onSegment } = {}) {
     if (typeof text !== 'string') throw new AdapterError('INVALID_TEXT', 'synthesize 需要纯文本字符串。');
     if (!text.trim()) return;
     signal?.throwIfAborted();
@@ -162,6 +162,7 @@ export class LocalTextToSpeechAdapter {
       if (!(pcm instanceof Uint8Array) || !pcm.length || pcm.length % 2) {
         throw new AdapterError('INVALID_AUDIO_CHUNK', '本地语音合成返回了无效音频。');
       }
+      onSegment?.(segment.text, pcm.byteLength / 2 / SAMPLE_RATE);
       for (let i = 0; i < pcm.byteLength; i += CHUNK_BYTES) {
         signal?.throwIfAborted();
         if (this.#disposed) throw new AdapterError('TTS_DISPOSED', '本地语音合成已关闭。');

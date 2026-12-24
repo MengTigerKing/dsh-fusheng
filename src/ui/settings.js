@@ -13,11 +13,18 @@ const speedKey = provider => 'dsh-voice-agent.tts-speed.' + provider + '.v1';
 const hoverHint = '鼠标移入悬浮窗时播放';
 const presetNames = { portrait: ['窗边', '夜景', '眨眼', '端茶'], chibi: ['挥手', '比心', '干饭', '拍手'] };
 
+let stored = {};
+const preference = key => /^dsh-voice-agent\.(captions\.|zonos3\.|tts-speed\.|tts-provider\.|voice-replies\.|reasoning-effort\.)/.test(key);
 function read(key) {
+  if (Object.hasOwn(stored, key)) return stored[key];
   try { return localStorage.getItem(key); } catch { return null; }
 }
 
 function save(key, value) {
+  if (preference(key)) {
+    stored[key] = value;
+    window.voiceAgentOverlay?.savePreference?.(key, value);
+  }
   try {
     localStorage.setItem(key, value);
   } catch {
@@ -54,6 +61,7 @@ function initConversation(api) {
   function choose(radio) {
     radio.checked = true;
     hint.textContent = {
+      off: '简单问题先说结论，尽快回复。优先关闭思考，模型不支持时尝试 low。',
       low: '适合快速问答和简单指令。从下一条消息或新后台任务生效。',
       high: '适合日常分析与多步任务。从下一条消息或新后台任务生效。',
       max: '适合复杂任务，可能耗时更长、消耗更多令牌。从下一条消息或新后台任务生效。',
@@ -66,6 +74,76 @@ function initConversation(api) {
     choose(radio);
     save(effortKey, radio.value);
   });
+}
+
+function initCaptionSettings(api, captions) {
+  const enabledKey = 'dsh-voice-agent.captions.enabled.v1';
+  const toggle = document.querySelector('#captionsEnabled');
+  const preview = document.querySelector('.caption-preview');
+  const move = document.querySelector('#moveCaptions');
+  const resetPosition = document.querySelector('#resetCaptionPosition');
+  const controls = {
+    size: document.querySelector('#captionSize'),
+    opacity: document.querySelector('#captionOpacity'),
+    currentColor: document.querySelector('#captionCurrent'),
+    sideColor: document.querySelector('#captionSide'),
+    backgroundColor: document.querySelector('#captionBackground'),
+  };
+  const key = name => 'dsh-voice-agent.captions.' + name + '.v1';
+  let editing = false;
+  toggle.checked = read(enabledKey) === 'true';
+  function update() {
+    const { size, opacity, currentColor, sideColor, backgroundColor } = controls;
+    const style = {
+      currentColor: currentColor.value, sideColor: sideColor.value,
+      backgroundColor: backgroundColor.value, opacity: opacity.valueAsNumber,
+    };
+    document.querySelector('#captionValue').value = size.value + ' px';
+    document.querySelector('#captionOpacityValue').value = opacity.value + '%';
+    size.setAttribute('aria-valuetext', size.value + ' 像素');
+    opacity.setAttribute('aria-valuetext', opacity.value + '%');
+    preview.style.setProperty('--caption-size', size.value + 'px');
+    preview.style.setProperty('--side-color', style.sideColor);
+    preview.style.color = style.currentColor;
+    preview.style.backgroundColor = style.backgroundColor + Math.round(style.opacity * 255 / 100).toString(16).padStart(2, '0');
+    move.textContent = editing ? '完成' : '调整位置';
+    move.setAttribute('aria-pressed', String(editing));
+    captions.configure(toggle.checked, size.valueAsNumber, style, editing);
+  }
+  for (const [name, input] of Object.entries(controls)) {
+    const saved = read(key(name));
+    if (saved !== null && (input.type === 'color' ? /^#[0-9a-f]{6}$/i.test(saved)
+      : /^\d+$/.test(saved) && +saved >= +input.min && +saved <= +input.max)) input.value = saved;
+    input.addEventListener('input', update);
+    input.addEventListener('change', () => save(key(name), input.value));
+  }
+  toggle.addEventListener('change', () => {
+    if (!toggle.checked) editing = false;
+    save(enabledKey, String(toggle.checked));
+    update();
+  });
+  document.querySelector('#resetCaptionStyle').addEventListener('click', () => {
+    for (const [name, input] of Object.entries(controls)) {
+      input.value = input.defaultValue;
+      save(key(name), input.value);
+    }
+    update();
+  });
+  move.disabled = resetPosition.disabled = !api;
+  move.addEventListener('click', () => { editing = !editing; update(); });
+  resetPosition.addEventListener('click', () => api?.resetCaptionPosition());
+  function finish() {
+    if (!editing) return;
+    editing = false;
+    update();
+  }
+  api?.onCaptionDone?.(finish);
+  const panels = [document.querySelector('#settingsPanel'), document.querySelector('#captionsPanel')];
+  const observer = new MutationObserver(() => {
+    if (panels.some(panel => panel.hidden)) finish();
+  });
+  for (const panel of panels) observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+  update();
 }
 
 function initTabs() {
@@ -258,7 +336,9 @@ function initAvatars(api, { bar, avatarFrame, avatarImage, avatarPicker }) {
 }
 
 export function initSettings(api, elements) {
+  stored = { ...api?.preferences?.() };
   initTabs();
+  initCaptionSettings(api, elements.captions);
   initConversation(api);
   initAvatars(api, elements);
   const replies = document.querySelector('#voiceRepliesEnabled');
@@ -537,6 +617,7 @@ export function initSettings(api, elements) {
       else if (provider === 'local') note('本地模型已就绪 · 中文 Baker / 英文 LJSpeech');
       return;
     }
+    if (message.type === 'preference-error') document.querySelector('#themeNote').textContent = '部分更改仅本次有效';
     if (message.type !== 'tts-status') return;
     if (message.provider !== provider) return;
     if (provider === 'zonos3') {

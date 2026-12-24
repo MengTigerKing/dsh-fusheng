@@ -1,6 +1,7 @@
 'use strict';
 
 const { contextBridge, ipcRenderer } = require('electron');
+const { REASONING_EFFORTS } = require('../../shared/reasoning-effort.js');
 
 const allowedActions = new Set(['start-listening', 'finish-listening', 'interrupt', 'dismiss', 'wake', 'retry']);
 
@@ -10,6 +11,8 @@ function send(message) {
 
 contextBridge.exposeInMainWorld('voiceAgentOverlay', Object.freeze({
   isNativeOverlay: true,
+  preferences() { return ipcRenderer.sendSync('voice-agent:preferences'); },
+  savePreference(key, value) { ipcRenderer.send('voice-agent:preferences', key, value); },
   getState() {
     return ipcRenderer.invoke('voice-agent:get-state');
   },
@@ -18,6 +21,12 @@ contextBridge.exposeInMainWorld('voiceAgentOverlay', Object.freeze({
   },
   setExpanded(expanded, panel = '') {
     send({ type: 'layout', expanded: expanded === true, panel });
+  },
+  showCaptions(frame) { ipcRenderer.send('voice-agent:captions', frame); },
+  resetCaptionPosition() { ipcRenderer.send('captions:reset-position'); },
+  onCaptionDone(callback) {
+    if (typeof callback !== 'function') throw new TypeError('callback must be a function');
+    ipcRenderer.on('captions:done', () => callback());
   },
   requestPhrases() { send({ type: 'phrase-read' }); },
   savePhrases(phrases) { send({ type: 'phrase-save', phrases }); },
@@ -42,7 +51,7 @@ contextBridge.exposeInMainWorld('voiceAgentOverlay', Object.freeze({
     else if (provider === 'zonos3') send({ type: 'tts-cancel', provider });
   },
   setReasoningEffort(effort) {
-    if (['low', 'high', 'max'].includes(effort)) send({ type: 'reasoning-effort', effort });
+    if (REASONING_EFFORTS.includes(effort)) send({ type: 'reasoning-effort', effort });
   },
   setThinkingEnabled(enabled) {
     if (typeof enabled === 'boolean') send({ type: 'thinking-enabled', enabled });

@@ -167,6 +167,14 @@
     "bytes": 85026,
     "sha256": "189336a0cf1131d6a681e81b43385ade7252f7211df50774772d8c8ec40d5f8f"
   },
+  "voices/dec24_4.npy": {
+    "bytes": 896,
+    "sha256": "7a5cd55e10129d1824f38305d3ae59cef23979d259fd1bfaebc0e54ed329843f"
+  },
+  "voices/dec24_5.npy": {
+    "bytes": 896,
+    "sha256": "25a30ec8b89a48e5895a6c0232a66f5f1589f7c606f19dadc227db9f94a41392"
+  },
   "voices/longbaiquemo.npy": {
     "bytes": 896,
     "sha256": "584bdc879365c015a6993e08b37c61d59b85328fb7ea713329dc3cf3978eab48"
@@ -178,6 +186,10 @@
   "voices/longbaiyunlin.npy": {
     "bytes": 896,
     "sha256": "9a1a9779574ab842f64b19237c88e300906080d2e971a570331ebe54282bccff"
+  },
+  "voices/longcanlianwang.npy": {
+    "bytes": 896,
+    "sha256": "9534ae46afeda8a7fd5cb67daaf72fbba06904b96735c61de6e2b983286d062c"
   },
   "voices/longfengyutong.npy": {
     "bytes": 896,

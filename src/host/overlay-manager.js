@@ -7,6 +7,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AdapterError } from '../adapters/errors.js';
+import preferencesModule from '../shared/overlay-preferences.cjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const OVERLAY_APP_DIR = path.resolve(HERE, '..', 'overlay', 'electron-app');
@@ -86,6 +87,7 @@ export class OverlayManager extends EventEmitter {
   #readyDeferred = null;
   #readyTimer = null;
   #options;
+  #preferences;
 
   constructor({
     electronPath,
@@ -168,8 +170,10 @@ export class OverlayManager extends EventEmitter {
       throw new AdapterError('OVERLAY_LISTEN_FAILED', '悬浮条控制通道没有返回端口。');
     }
 
+    this.#preferences = preferencesModule.preferences(options.userDataDirectory);
     const environment = {
       ...cleanChildEnvironment(options.env),
+      DSH_VOICE_AGENT_PREFERENCES: JSON.stringify(this.#preferences.snapshot()),
       DSH_VOICE_AGENT_OVERLAY_PORT: String(address.port),
       DSH_VOICE_AGENT_OVERLAY_TOKEN: token,
     };
@@ -295,6 +299,10 @@ export class OverlayManager extends EventEmitter {
 
   #dispatchClientMessage(message) {
     if (message === null || typeof message !== 'object' || typeof message.type !== 'string') return;
+    if (message.type === 'preferences') {
+      if (!this.#preferences?.update(message.patch)) this.send({ type: 'preference-error' });
+      return;
+    }
     if (message.type === 'ready') {
       if (this.#ready) return;
       this.#ready = true;
@@ -378,10 +386,11 @@ export class OverlayManager extends EventEmitter {
     return this.send({ type: 'audio-stop' });
   }
 
-  sendAudioChunk(streamId, sampleRate, bytes) {
+  sendAudioChunk(streamId, sampleRate, bytes, caption) {
     if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) return false;
     return this.send({
       type: 'audio-chunk',
+      ...(caption && { caption }),
       streamId: String(streamId),
       sampleRate,
       bytesBase64: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'),

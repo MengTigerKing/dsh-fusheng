@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+  <title>语音字幕</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+    body {
+      display: grid;
+      place-items: center;
+      font-family: "Segoe UI Variable", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      -webkit-user-select: none;
+      pointer-events: none;
+    }
+    main {
+      --step: calc(var(--size) * 1.31);
+      box-sizing: border-box;
+      width: fit-content;
+      min-width: min(84%, 15em);
+      max-width: calc(100% - 32px);
+      padding: .32em .92em;
+      border-radius: .84em;
+      font-size: var(--size);
+      text-align: center;
+      color: var(--current, white);
+      background: var(--background, #101826c7);
+      box-shadow: inset 0 0 0 1px #e0f1ff20, 0 4px 14px #0003;
+      overflow: hidden;
+    }
+    main:empty { display: none; }
+    main.clear { box-shadow: none; }
+    body.editing { pointer-events: auto; cursor: grab; touch-action: none; background: #00000001; }
+    body.editing:active { cursor: grabbing; }
+    .editing main { outline: 1px dashed #85d4ff; outline-offset: 3px; }
+    button { display: none; }
+    .editing button {
+      display: block;
+      position: fixed;
+      top: 4px;
+      right: 8px;
+      padding: 5px 14px;
+      color: #082c44;
+      background: #bde5ff;
+      font: 600 13px "Microsoft YaHei UI", sans-serif;
+      border: 1px solid #e4f4ff;
+      border-radius: 16px;
+      cursor: pointer;
+      box-shadow: 0 2px 6px #0004;
+    }
+    .editing button:hover { background: #e1f3ff; }
+    main:not(.single) { width: calc(100% - 32px); }
+    main.single { min-width: 0; padding: .42em 1.04em; }
+    div { display: grid; align-items: center; min-height: var(--step); line-height: 1.23; overflow-wrap: anywhere; }
+    .current { font-weight: 650; text-shadow: 0 1px 4px #0008, 0 0 12px #79cafe42; }
+    .previous, .next { font-size: .73em; font-weight: 500; color: var(--side, #cbd5e1); opacity: .74; white-space: nowrap; text-shadow: 0 1px 3px #0009; }
+    .previous { opacity: .56; }
+    .single .previous, .single .next { display: none; }
+    @media (max-width: 920px) {
+      main { font-size: min(var(--size), 4.65vw); --step: min(calc(var(--size) * 1.31), 6.1vw); }
+      .previous, .next { min-height: 1.8em; }
+    }
+  </style>
+</head>
+<body>
+  <main aria-live="polite"></main>
+  <button type="button">完成</button>
+</body>
+</html>

@@ -88,9 +88,9 @@ async function* audioEvents(response, prebuffer) {
 
 // Keep the tempo filter alive across SSE packets. Closing stdin flushes its last
 // overlap window, so drain stdout before signaling the end of this utterance.
-async function* changeTempo(parts, factor, signal, executable) {
+async function* changeTempo(parts, factor, signal, executable, bufferBytes = 4096) {
   const format = ['-t', 'raw', '-r', String(sampleRate), '-c', '1', '-b', '16', '-e', 'signed', '-L', '-'];
-  const child = spawn(executable, ['-q', '-D', '--buffer', '4096', ...format, ...format, 'tempo', '-s', String(factor)], {
+  const child = spawn(executable, ['-q', '-D', '--buffer', String(bufferBytes), ...format, ...format, 'tempo', '-s', String(factor)], {
     windowsHide: true, signal, stdio: ['pipe', 'pipe', 'ignore'],
   });
   const exited = new Promise(resolve => {
@@ -132,6 +132,7 @@ export class Zonos3Adapter {
   #directory;
   #runtime;
   #lastVoice;
+  #externalReady = false;
   #lifetime = new AbortController();
 
   constructor({ directory, request = globalThis.fetch }) {
@@ -151,11 +152,17 @@ export class Zonos3Adapter {
     this.#runtime.dispose();
     this.#runtime = new ZonosRuntime(this.#directory, device);
     this.#lastVoice = undefined;
+    this.#externalReady = false;
   }
 
   #embeddingFile() {
     if (!ZONOS_VOICES.includes(this.voice)) throw noVoice();
-    const file = path.join(this.#runtime.installed ? this.#runtime.voices : this.#directory, this.voice + '.npy');
+    // Old portable installs can have a smaller preset library. Use the
+    // plugin presets for both managed layouts and keep standalone overrides.
+    const filename = this.voice + '.npy';
+    const standalone = path.join(this.#directory, filename);
+    const file = !this.#runtime.installed && existsSync(standalone)
+      ? standalone : path.join(this.#runtime.voices, filename);
     try {
       if (validEmbedding(file)) return file;
     } catch { /* No random voice fallback when a preset is missing. */ }
@@ -163,7 +170,7 @@ export class Zonos3Adapter {
   }
 
   status() {
-    if (!this.#runtime.installed && ZONOS_VOICES.includes(this.voice)
+    if (!this.#externalReady && !this.#runtime.installed && ZONOS_VOICES.includes(this.voice)
       && !ZONOS_VOICES.some(id => existsSync(path.join(this.#directory, id + '.npy')))) {
       return { available: false, sampleRate, code: 'ZONOS3_MODEL' };
     }
@@ -191,16 +198,22 @@ export class Zonos3Adapter {
 
   async check() {
     const status = this.status();
-    if (!status.available) return status;
+    // A standalone server can use the plugin's presets even in a fresh
+    // data directory. Probe it in auto mode before prompting for a download.
+    const probe = status.code === 'ZONOS3_MODEL' && this.device === 'auto';
+    if (!status.available && !probe) return status;
     try {
       const { activeDevice, managed } = await this.#model(this.#lifetime.signal);
-      return { ...status, activeDevice, managed };
+      this.#externalReady = !managed;
+      return { ...this.status(), activeDevice, managed };
     } catch (error) {
+      this.#externalReady = false;
+      if (probe) return status;
       return { available: false, sampleRate, code: error instanceof AdapterError ? error.code : 'ZONOS3_OFFLINE' };
     }
   }
 
-  async *synthesize(text, { signal, speed } = {}) {
+  async *synthesize(text, { signal, speed, cue, onSegment } = {}) {
     if (typeof text !== 'string' || !text.trim()) throw new AdapterError('INVALID_TEXT', '缺少朗读文字。');
     const active = signal ? AbortSignal.any([signal, this.#lifetime.signal]) : this.#lifetime.signal;
     active.throwIfAborted();
@@ -223,12 +236,23 @@ export class Zonos3Adapter {
       speaker_embedding_file: embeddingFile,
     };
     const common = { language: 'zh', options };
+    // Short prompts can end early without punctuation. Condition them
+    // separately from regular replies, then apply the user's speed in SoX.
+    const shortCue = cue === 'wake' || cue === 'dismiss';
+    if (shortCue) {
+      text += '。';
+      options.speaking_rate_bps = cue === 'wake' ? 10 : 9;
+      // The farewell seed for this preset can turn “呢” into “吗” on wake.
+      common.seed = cue === 'dismiss' && this.voice === 'dec24_4' ? 42 : 1234;
+      common.max_tokens = 48;
+    }
     const segments = splitZonosText(text);
     const matcher = segments.length > 1 ? new ZonosSegmentMatcher(factor) : null;
     // Reuse the sampler's starting state for all requests in this reply.
     if (matcher) common.seed = Math.floor(Math.random() * 0x80000000);
     for (const [index, part] of segments.entries()) {
       active.throwIfAborted();
+      if (!shortCue) onSegment?.(part);
       const timeout = AbortSignal.timeout(90000);
       const cancel = new AbortController();
       const requestSignal = AbortSignal.any([active, timeout, cancel.signal]);
@@ -243,7 +267,9 @@ export class Zonos3Adapter {
         if (!response.ok) throw failed();
         const parts = streaming ? audioEvents(response, embeddingFile !== this.#lastVoice)
           : [pcm(Buffer.from(await response.arrayBuffer()))];
-        const output = changeTempo(parts, factor, requestSignal, model.sox);
+        // Each 48-frame cue fits in one SoX input buffer. On Windows
+        // this lets SoX read to EOF before its output pipe can fill.
+        const output = changeTempo(parts, factor, requestSignal, model.sox, shortCue ? 524288 : 4096);
         const audio = matcher
           ? matcher.process(output, index === 0, index === segments.length - 1, requestSignal)
           : output;

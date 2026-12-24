@@ -3,6 +3,7 @@ import { normalizeForMatching } from '../shared/control-phrases.js';
 export const DUAL_TRACK_SECTION_NAME = 'dsh-voice-agent:dual-track';
 export const DUAL_TRACK_SECTION_ORDER = 3100;
 export const HANDOFF = '【新建独立任务】';
+export const INSTANT_REPLY_GUIDANCE = '即时回复模式下，普通问答直接说结论，通常用一两句短话答完，省去开场白和复述。按用户要求保留必要细节。';
 export const DUAL_TRACK_GUIDANCE = [
   '桌面操作尽量在当前语音会话完成，复用已获准的应用。DSH 自动电脑操作的应用授权独立于会话权限。若返回 APP_ACCESS_DENIED，请说明该应用未获授权；若返回 APP_ACCESS_TIMED_OUT，请说明授权超时。停止对该应用的操作，不自动重试。不要把授权决定解释为系统故障。',
   '你是语音助手的前台轨。闲聊、问答、查询、简单操作直接处理，简短回答。',

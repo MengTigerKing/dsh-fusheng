@@ -6,13 +6,15 @@ import { BackgroundTasks } from './background-tasks.js';
 import { ChatProgress } from './chat-progress.js';
 import path from 'node:path';
 import { AdapterError } from '../adapters/errors.js';
+import { speechSpeed } from '../adapters/speech-speed.cjs';
 import { ZONOS_VOICES } from '../shared/zonos-voices.js';
 import { ZONOS_DEVICES } from '../shared/zonos-device.js';
-import { speechSpeed } from '../adapters/speech-speed.cjs';
+import { REASONING_EFFORTS } from '../shared/reasoning-effort.js';
 import { VoiceEvent } from '../core/state-machine.js';
 import { routeTranscript } from '../core/transcript-router.js';
 import {
   DUAL_TRACK_GUIDANCE,
+  INSTANT_REPLY_GUIDANCE,
   DUAL_TRACK_SECTION_NAME,
   DUAL_TRACK_SECTION_ORDER,
   HANDOFF, taskIntent,
@@ -39,6 +41,8 @@ const INTERRUPT_ACTIVE_STATES = new Set([
   VoiceState.EXECUTING,
   VoiceState.SPEAKING,
 ]);
+const WAKEABLE = new Set([VoiceState.IDLE, VoiceState.DISMISSED, VoiceState.INTERRUPTED, VoiceState.ERROR]);
+const WAKE_RETRY_MS = 1500;
 
 function sleep(milliseconds) {
   return new Promise((resolve) => { setTimeout(resolve, milliseconds); });
@@ -116,7 +120,8 @@ export class VoiceAgentRuntime {
   #wakeArmed = false;
   #wakeTimer = null;
   #lastWakeFrame = 0;
-  #wakeRetryMs = 1500;
+  #wakeRetryMs = WAKE_RETRY_MS;
+  #wakePermissionDenied = false;
   #wakeStatus = '';
   #overlayConnected = false;
   #receivedWakeAudio = false;
@@ -182,7 +187,7 @@ export class VoiceAgentRuntime {
     listen('overlay-ready', () => { this.#onOverlayReady(); });
     listen('overlay-closed', (details) => {
       this.#overlayConnected = false;
-      clearTimeout(this.#wakeTimer);
+      this.#clearWakeTimer();
       this.#wakeArmed = false;
       this.#pendingWake = false;
       this.#clearRelisten();
@@ -227,6 +232,9 @@ export class VoiceAgentRuntime {
 
   #onOverlayReady() {
     this.#overlayConnected = true;
+    this.#wakeStatus = '';
+    this.#wakePermissionDenied = false;
+    this.#wakeRetryMs = WAKE_RETRY_MS;
     this.#host.log.write('controller-ready', { overlayWindow: this.#host.capabilities().overlayWindow });
     this.#checkArchive();
     void this.#prepareTaskWorkspace();
@@ -277,6 +285,7 @@ export class VoiceAgentRuntime {
       this.#host.log.write('kws-error');
       this.#kws = null;
       this.#kwsReady = false;
+      this.#pendingWake = false;
       this.#host.setWakeWordAvailable(false);
       this.#syncKws();
       void service.stop().catch(() => {});
@@ -296,7 +305,7 @@ export class VoiceAgentRuntime {
     const old = this.#kws;
     this.#kws = service;
     this.#kwsReady = true;
-    this.#setWakeStatus('');
+    if (!this.#wakePermissionDenied) this.#setWakeStatus('');
     this.#host.setWakeWordAvailable(true);
     this.#host.log.write('kws-ready', { keywords: service.keywordCount, capabilities: this.#host.capabilities() });
     this.#syncKws();
@@ -370,10 +379,18 @@ export class VoiceAgentRuntime {
     if (this.#overlayConnected) this.#host.overlay?.send?.({ type: 'wake-status', detail });
   }
 
-  #retryWake() {
+  #clearWakeTimer() {
     clearTimeout(this.#wakeTimer);
+    this.#wakeTimer = null;
+  }
+
+  #retryWake() {
+    this.#clearWakeTimer();
     if (this.#disposed || !this.#overlayConnected) return;
-    this.#wakeTimer = setTimeout(() => { void this.#startKws(); }, this.#wakeRetryMs);
+    this.#wakeTimer = setTimeout(() => {
+      this.#wakeTimer = null;
+      void this.#startKws();
+    }, this.#wakeRetryMs);
     this.#wakeTimer.unref?.();
     this.#wakeRetryMs = Math.min(30000, this.#wakeRetryMs * 2);
   }
@@ -394,13 +411,11 @@ export class VoiceAgentRuntime {
     const overlay = this.#host.overlay;
     if (!overlay || this.#disposed || !this.#overlayConnected) return;
     const state = this.#host.machine.state;
-    if (![VoiceState.IDLE, VoiceState.DISMISSED, VoiceState.SPEAKING].includes(state)) this.#pendingWake = false;
-    const wantsWake = this.#kwsReady && (
-      state === VoiceState.IDLE || state === VoiceState.DISMISSED || state === VoiceState.SPEAKING || state === VoiceState.WAKING
-      || state === VoiceState.RECOGNIZING || state === VoiceState.THINKING || state === VoiceState.EXECUTING
-      || state === VoiceState.INTERRUPTED
-    );
-    if (wantsWake && !this.#wakeArmed) {
+    if (!WAKEABLE.has(state)) this.#pendingWake = false;
+    // Command capture already forwards keyword frames. All other states,
+    // including a failed recognition, must keep listening for voice controls.
+    const wantsWake = this.#kwsReady && !this.#wakePermissionDenied && state !== VoiceState.LISTENING;
+    if (wantsWake && !this.#wakeArmed && this.#wakeTimer === null) {
       if (overlay.startWake() === true) {
         this.#wakeArmed = true;
         this.#receivedWakeAudio = false;
@@ -409,7 +424,7 @@ export class VoiceAgentRuntime {
         this.#host.log.write('kws-listener-armed', { state });
       } else this.#retryWake();
     } else if (!wantsWake && this.#wakeArmed) {
-      clearTimeout(this.#wakeTimer);
+      this.#clearWakeTimer();
       overlay.stopWake();
       this.#wakeArmed = false;
       this.#kws?.reset();
@@ -425,7 +440,7 @@ export class VoiceAgentRuntime {
       if (samples.length === 0) return;
       if (this.#wakeArmed) {
         this.#lastWakeFrame = Date.now();
-        this.#wakeRetryMs = 1500;
+        this.#wakeRetryMs = WAKE_RETRY_MS;
         if (this.#wakeStatus) this.#setWakeStatus('');
       }
       if (!this.#receivedWakeAudio) {
@@ -646,7 +661,7 @@ export class VoiceAgentRuntime {
       this.#dismiss('kws-dismiss');
       return;
     }
-    if (match.kind === 'wake' && [VoiceState.IDLE, VoiceState.DISMISSED, VoiceState.INTERRUPTED].includes(state)
+    if (match.kind === 'wake' && WAKEABLE.has(state)
       && !this.#pendingInterruptRelisten) {
       const now = Date.now();
       if (now - this.#lastKwsWake < this.#host.config.wake.cooldownMs) return;
@@ -666,7 +681,7 @@ export class VoiceAgentRuntime {
     if (!this.#pendingWake || this.#disposed) return;
     this.#pendingWake = false;
     this.#kwsQuietSamples = 0;
-    if (![VoiceState.IDLE, VoiceState.DISMISSED, VoiceState.INTERRUPTED].includes(this.#host.machine.state)) return;
+    if (!WAKEABLE.has(this.#host.machine.state)) return;
     this.#beginWakeFlow('kws-wake');
   }
 
@@ -677,6 +692,7 @@ export class VoiceAgentRuntime {
     this.#host.overlay?.stopAudio();
     this.#continuousListening = true;
     this.#host.log.write('wake-ack-start', { reason, textCharacters: WAKE_ACK_TEXT.length });
+    void this.#warmupRecognition();
     void this.#speakWakeAck(this.#host.machine.epoch);
     return true;
   }
@@ -712,9 +728,10 @@ export class VoiceAgentRuntime {
     if (!['official', 'local', 'qwen', 'zonos3'].includes(provider)) return;
     if (provider === 'zonos3') {
       if (!ZONOS_DEVICES.includes(device)) return;
-      if (localVoice !== undefined && !ZONOS_VOICES.includes(localVoice)) return;
+      const choices = ZONOS_VOICES;
+      if (localVoice !== undefined && !choices.includes(localVoice)) return;
       const adapter = this.#host.textToSpeechAdapter(provider);
-      localVoice ??= adapter.voice ?? ZONOS_VOICES[0];
+      localVoice ??= adapter.voice ?? choices[0];
       if (adapter.voice !== localVoice || adapter.device !== device) changed = true;
       adapter.voice = localVoice;
       adapter.device = device;
@@ -734,7 +751,7 @@ export class VoiceAgentRuntime {
     }
     if (provider === 'zonos3') this.#host.overlay?.send?.(this.#host.zonosDownload.status());
     this.#host.overlay?.send?.(this.#host.ttsDownload.status());
-    void this.#sendTtsStatus(provider);
+    this.#sendTtsStatus(provider);
   }
 
   async #sendTtsStatus(provider) {
@@ -758,9 +775,21 @@ export class VoiceAgentRuntime {
     this.#host.overlay?.send?.({ type: 'tts-status', provider, available, code, ...deviceInfo });
   }
 
-  #synthesize(adapter, text, signal) {
+  async *#synthesize(adapter, text, signal, cue) {
     const options = this.#ttsProvider === 'official' ? { signal } : { signal, speed: this.#ttsSpeed };
-    return adapter.synthesize(text, options);
+    if (cue && this.#ttsProvider === 'zonos3') options.cue = cue;
+    // Attach text only to the first packet of each spoken segment. No extra
+    // synthesis calls, and no dependence on the chat/history preference.
+    const speed = options.speed ?? 1;
+    let caption = { text, speed };
+    if (this.#ttsProvider === 'local' || this.#ttsProvider === 'zonos3') {
+      options.onSegment = (part, duration) => { caption = { text: part, speed, duration }; };
+    }
+    for await (const pcm of adapter.synthesize(text, options)) {
+      if (!pcm?.byteLength) continue;
+      yield { pcm, caption };
+      caption = undefined;
+    }
   }
 
   #finishPlayback() {
@@ -801,9 +830,9 @@ export class VoiceAgentRuntime {
       const { available, sampleRate, code } = adapter.status();
       if (!available) throw Object.assign(new Error(), { code });
       let bytes = 0;
-      for await (const pcm of this.#synthesize(adapter, '你好，我是你的语音助手。今天想聊点什么？', abort.signal)) {
+      for await (const { pcm, caption } of this.#synthesize(adapter, '你好，我是你的语音助手。今天想聊点什么？', abort.signal)) {
         if (abort.signal.aborted) return;
-        if (!this.#host.overlay?.sendAudioChunk(streamId, sampleRate, pcm)) throw new Error();
+        if (!this.#host.overlay?.sendAudioChunk(streamId, sampleRate, pcm, caption)) throw new Error();
         bytes += pcm.length;
       }
       if (abort.signal.aborted) return;
@@ -852,10 +881,10 @@ export class VoiceAgentRuntime {
     this.#ttsStreamId = streamId;
     let bytes = 0;
     try {
-      for await (const chunk of this.#synthesize(adapter, WAKE_ACK_TEXT, abort.signal)) {
+      for await (const { pcm: chunk, caption } of this.#synthesize(adapter, WAKE_ACK_TEXT, abort.signal, 'wake')) {
         if (this.#disposed || abort.signal.aborted || this.#host.machine.epoch !== epoch) return;
         if (!(chunk instanceof Uint8Array) || chunk.byteLength === 0) continue;
-        if (!this.#host.overlay?.sendAudioChunk(streamId, sampleRate, chunk)) {
+        if (!this.#host.overlay?.sendAudioChunk(streamId, sampleRate, chunk, caption)) {
           throw new Error('overlay audio channel is not connected');
         }
         bytes += chunk.byteLength;
@@ -910,10 +939,10 @@ export class VoiceAgentRuntime {
     this.#ttsStreamId = streamId;
     let bytes = 0;
     try {
-      for await (const chunk of this.#synthesize(adapter, DISMISS_ACK_TEXT, abort.signal)) {
+      for await (const { pcm: chunk, caption } of this.#synthesize(adapter, DISMISS_ACK_TEXT, abort.signal, 'dismiss')) {
         if (this.#disposed || abort.signal.aborted || this.#host.machine.epoch !== epoch || this.#host.machine.state !== VoiceState.DISMISSED) return;
         if (!(chunk instanceof Uint8Array) || chunk.byteLength === 0) continue;
-        if (!this.#host.overlay?.sendAudioChunk(streamId, sampleRate, chunk)) {
+        if (!this.#host.overlay?.sendAudioChunk(streamId, sampleRate, chunk, caption)) {
           throw new Error('overlay audio channel is not connected');
         }
         bytes += chunk.byteLength;
@@ -981,8 +1010,20 @@ export class VoiceAgentRuntime {
     }
   }
 
+  async #warmupRecognition() {
+    if (this.#reasoningEffort !== 'off') return;
+    try {
+      await this.#host.speechToTextAdapter().warmup?.();
+    } catch {
+      // The normal transcription path checks readiness again after capture.
+    }
+  }
+
   #beginCapture() {
     if (this.#disposed || this.#host.machine.state !== VoiceState.LISTENING) return;
+    // After a permission denial, only an explicit capture or overlay restart
+    // should request the microphone again. Text and dismiss actions never do.
+    this.#wakePermissionDenied = false;
     const audio = this.#host.config.audio;
     const sent = this.#host.overlay?.startCapture({
       silenceMs: audio.endSilenceMs,
@@ -990,6 +1031,7 @@ export class VoiceAgentRuntime {
       rmsThreshold: audio.silenceRmsThreshold,
       ...(this.#host.config.wake.enabled && { detectControls: true }),
     });
+    if (sent === true) void this.#warmupRecognition();
     if (sent === true && (this.#textQueue.length || (this.#tasks.nextReport && this.#canSpeak))) {
       this.#host.overlay?.yieldCaptureWhenQuiet?.();
     }
@@ -1030,7 +1072,7 @@ export class VoiceAgentRuntime {
       return download.start();
     }
     if (event.type === 'reasoning-effort') {
-      if (['low', 'high', 'max'].includes(event.effort)) this.#reasoningEffort = event.effort;
+      if (REASONING_EFFORTS.includes(event.effort)) this.#reasoningEffort = event.effort;
       return;
     }
     if (event.type === 'thinking-enabled') {
@@ -1160,7 +1202,7 @@ export class VoiceAgentRuntime {
       return;
     }
     this.#chatMessage('user', input.trim(), 'text');
-    this.#textQueue.push({ text: input.trim(), reasoningEffort: this.#reasoningEffort });
+    this.#textQueue.push({ text: input.trim(), reasoningEffort: this.#reasoningEffort, startedAt: performance.now() });
     // A pending wake can otherwise block typing indefinitely in a noisy room.
     if (this.#pendingWake) {
       this.#pendingWake = false;
@@ -1186,8 +1228,8 @@ export class VoiceAgentRuntime {
       this.#host.overlay?.stopAudio();
     }
     this.#typed = { epoch: change.epoch, dismissed };
-    const { text, reasoningEffort } = this.#textQueue.shift();
-    void this.#submitCommand(text, change.epoch, reasoningEffort);
+    const { text, reasoningEffort, startedAt } = this.#textQueue.shift();
+    void this.#submitCommand(text, change.epoch, reasoningEffort, startedAt);
     return true;
   }
 
@@ -1212,12 +1254,13 @@ export class VoiceAgentRuntime {
     if (event.code?.startsWith('KWS_')) {
       if (!this.#wakeArmed || this.#disposed) return;
       this.#host.overlay?.stopWake();
-      clearTimeout(this.#wakeTimer);
+      this.#clearWakeTimer();
       this.#wakeArmed = false;
       this.#pendingWake = false;
       this.#kws?.reset();
       this.#host.log.write('wake-microphone-unavailable', { code: event.code });
       if (event.code === 'KWS_PERMISSION_DENIED') {
+        this.#wakePermissionDenied = true;
         this.#setWakeStatus('请允许麦克风后点按聆听');
       } else {
         this.#setWakeStatus('麦克风中断，正在重连');
@@ -1226,6 +1269,10 @@ export class VoiceAgentRuntime {
       return;
     }
     if (![VoiceState.LISTENING, VoiceState.RECOGNIZING].includes(this.#host.state)) return;
+    if (event.code === 'NotAllowedError' || event.code === 'SecurityError') {
+      this.#wakePermissionDenied = true;
+      this.#setWakeStatus('请允许麦克风后点按聆听');
+    }
     this.#host.log.write('capture-error', {
       code: event.code ?? 'UNKNOWN',
       message: String(event.message ?? '').slice(0, 300),
@@ -1257,6 +1304,7 @@ export class VoiceAgentRuntime {
     }
 
     const reasoningEffort = this.#reasoningEffort;
+    const startedAt = performance.now();
     this.#host.log.write('asr-start', { bytes: wav.byteLength, durationMs: event.durationMs ?? 0, reason: event.reason ?? 'unknown' });
     const abort = new AbortController();
     this.#asrAbort = abort;
@@ -1268,7 +1316,7 @@ export class VoiceAgentRuntime {
       const command = event.reason === 'post-interrupt'
         ? afterInterrupt(text, this.#interruptWords, event.matched, this.#voiceMatch)
         : text;
-      this.#handleTranscript(command, epoch, reasoningEffort);
+      this.#handleTranscript(command, epoch, reasoningEffort, startedAt);
     } catch (error) {
       if (this.#disposed || abort.signal.aborted || this.#host.machine.epoch !== epoch) return;
       this.#asrAbort = null;
@@ -1280,7 +1328,7 @@ export class VoiceAgentRuntime {
     }
   }
 
-  #handleTranscript(text, epoch, reasoningEffort) {
+  #handleTranscript(text, epoch, reasoningEffort, startedAt) {
     if (this.#disposed || this.#host.machine.epoch !== epoch) return;
     const result = routeTranscript(this.#host.machine, this.#voiceMatch, text, { epoch });
     if (result.kind === 'command') {
@@ -1290,7 +1338,7 @@ export class VoiceAgentRuntime {
       }
       this.#chatMessage('user', result.text, 'voice');
       this.#host.log.write('transcript-command', { characters: result.text.length });
-      void this.#submitCommand(result.text, this.#host.machine.epoch, reasoningEffort);
+      void this.#submitCommand(result.text, this.#host.machine.epoch, reasoningEffort, startedAt);
       return;
     }
     if (result.kind === 'control') {
@@ -1393,7 +1441,7 @@ export class VoiceAgentRuntime {
     }
   }
 
-  async #submitCommand(text, epoch, reasoningEffort) {
+  async #submitCommand(text, epoch, reasoningEffort, startedAt = performance.now()) {
     this.#checkArchive();
     const intent = taskIntent(text);
     if (intent) return this.#taskCommand(intent, epoch, reasoningEffort);
@@ -1414,11 +1462,11 @@ export class VoiceAgentRuntime {
     if (this.#host.machine.state !== VoiceState.THINKING) return;
     if (sessionId !== this.#voiceSessionId || this.#isArchived(sessionId)) {
       this.#checkArchive();
-      return this.#submitCommand(text, epoch, reasoningEffort);
+      return this.#submitCommand(text, epoch, reasoningEffort, startedAt);
     }
     const messageId = randomUUID();
     const run = {
-      sessionId, epoch, turn: null, reply: '', messageId, text, reasoningEffort,
+      sessionId, epoch, turn: null, reply: '', messageId, text, reasoningEffort, startedAt,
       submitted: false, usedTools: false, progress: new ChatProgress(),
     };
     this.#activeRun = run;
@@ -1433,7 +1481,9 @@ export class VoiceAgentRuntime {
         onSubmitting: () => { run.submitted = true; },
         onEffortFallback: ({ requested, effective }) => {
           if (!isCurrent()) return;
-          const notice = '当前模型无法应用 ' + requested + '，已沿用' + (effective ? ' ' + effective : '模型设置') + '。';
+          const notice = requested === 'off'
+            ? '本轮未能关闭思考，已使用' + (effective ? ' ' + effective : '当前模型设置') + '。'
+            : '当前模型无法应用 ' + requested + '，已沿用' + (effective ? ' ' + effective : '模型设置') + '。';
           if (this.#lastEffortNotice !== notice) this.#chatMessage('notice', notice, 'status');
           this.#lastEffortNotice = notice;
         },
@@ -1483,7 +1533,7 @@ export class VoiceAgentRuntime {
         else this.#host.machine.dispatch({ type: VoiceEvent.TURN_FINISHED, epoch: run.epoch, reason: 'session-archived' });
       } else {
         // Only the pre-submission model lookup had started.
-        void this.#submitCommand(run.text, run.epoch, run.reasoningEffort);
+        void this.#submitCommand(run.text, run.epoch, run.reasoningEffort, run.startedAt);
       }
     }
     void this.#ensureSession().catch(error => {
@@ -1660,7 +1710,14 @@ export class VoiceAgentRuntime {
         name: DUAL_TRACK_SECTION_NAME,
         order: DUAL_TRACK_SECTION_ORDER,
         interpolate: false,
-        text: DUAL_TRACK_GUIDANCE,
+        // DSH assembles the prompt before it emits user/message. Use the
+        // submitted request's snapshot, even if the preference has changed.
+        text: () => {
+          const run = this.#activeRun;
+          return run?.submitted && run.reasoningEffort === 'off' && run.sessionId === sessionIdentity(agent.session)
+            ? DUAL_TRACK_GUIDANCE + '\n' + INSTANT_REPLY_GUIDANCE
+            : DUAL_TRACK_GUIDANCE;
+        },
       });
       this.#guidedAgents.add(agent);
       if (typeof dispose === 'function') this.#guidanceDisposers.push(dispose);
@@ -1799,13 +1856,16 @@ export class VoiceAgentRuntime {
     this.#progress(run, false);
     this.#activeRun = null;
     const reason = data.reason?.kind ?? 'unknown';
-    this.#host.log.write('session-turn-end', { reason, replyCharacters: run.reply.length });
+    this.#host.log.write('session-turn-end', {
+      reason, replyCharacters: run.reply.length, requestedEffort: run.reasoningEffort,
+      elapsedMs: Math.round(performance.now() - run.startedAt),
+    });
     if (reason !== 'completed' && reason !== 'aborted') {
       this.#fail('DSH_TURN_FAILED', new Error('DSH turn ended: ' + reason), 'DSH 本轮未完成，查看诊断后重试');
     } else if (reason === 'completed' && run.reply === HANDOFF && !run.usedTools) {
       void this.#taskCommand({ kind: 'start', text: run.text }, run.epoch, run.reasoningEffort);
     } else if (reason === 'completed' && run.reply && run.reply !== HANDOFF) {
-      void this.#speakReply(run.reply, run.epoch, run.progress.text);
+      void this.#speakReply(run.reply, run.epoch, run.progress.text, run.startedAt);
     } else {
       if (this.#typed?.epoch === run.epoch) {
         this.#chatMessage('notice', reason === 'aborted' ? '本轮已停止' : '本轮没有文字回复', 'status');
@@ -1814,7 +1874,7 @@ export class VoiceAgentRuntime {
     }
   }
 
-  async #speakReply(text, epoch, progress) {
+  async #speakReply(text, epoch, progress, startedAt) {
     if (this.#disposed || this.#host.machine.epoch !== epoch) return;
     const typed = this.#typed?.epoch === epoch;
     if (this.#playingReport && !typed) this.#showReport(this.#playingReport);
@@ -1863,11 +1923,14 @@ export class VoiceAgentRuntime {
     this.#ttsStreamId = streamId;
     let bytes = 0;
     try {
-      for await (const chunk of this.#synthesize(adapter, text, abort.signal)) {
+      for await (const { pcm: chunk, caption } of this.#synthesize(adapter, text, abort.signal)) {
         if (this.#disposed || abort.signal.aborted || this.#host.machine.epoch !== epoch) return;
         if (!(chunk instanceof Uint8Array) || chunk.byteLength === 0) continue;
-        if (!this.#host.overlay?.sendAudioChunk(streamId, sampleRate, chunk)) {
+        if (!this.#host.overlay?.sendAudioChunk(streamId, sampleRate, chunk, caption)) {
           throw new Error('overlay audio channel is not connected');
+        }
+        if (!bytes && startedAt !== undefined) {
+          this.#host.log.write('tts-first-chunk', { elapsedMs: Math.round(performance.now() - startedAt) });
         }
         bytes += chunk.byteLength;
       }

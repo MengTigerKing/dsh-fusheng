@@ -32,7 +32,7 @@ function fixture(provider = 'deepseek-account', info = modelInfo('off', 'low', '
 test('native effort reaches the selected model before each user message, without changing the prompt', async () => {
   const { bridge, events, llm } = fixture();
   const expected = [];
-  for (const effort of ['low', 'high', 'max']) {
+  for (const effort of ['off', 'low', 'high', 'max']) {
     const messageId = await bridge.submit('s', '原文', {
       messageId: effort, reasoningEffort: effort,
       onSubmitting() { events.push(['submitting']); },
@@ -49,6 +49,20 @@ test('native effort reaches the selected model before each user message, without
   assert.equal(bridge.submit('s', 'legacy', { messageId: 'legacy' }), 'legacy');
   assert.throws(() => bridge.submit('s', 'bad', { reasoningEffort: 'ultra' }), { code: 'INVALID_INPUT' });
   assert.equal(events.length, expected.length + 1);
+});
+
+test('instant replies select low only when off is missing, without changing an active turn', async () => {
+  const { agent, bridge, events } = fixture('custom', modelInfo('low', 'high'));
+  const fallbacks = [];
+  const options = { reasoningEffort: 'off', onEffortFallback: info => fallbacks.push(info) };
+  await bridge.submit('s', '快问', options);
+  assert.equal(agent.model.current().reasoningEffort, 'low');
+  await bridge.submit('s', '正常回复', { reasoningEffort: 'high' });
+  agent.status = 'running';
+  await bridge.submit('s', '排队', options);
+  assert.equal(agent.model.current().reasoningEffort, 'high');
+  assert.deepEqual(fallbacks, [{ requested: 'off', effective: 'low' }, { requested: 'off', effective: 'high' }]);
+  assert.equal(events.filter(([kind]) => kind === 'followup').length, 3);
 });
 
 test('a model without the requested level keeps its own default and reports the fallback', async () => {

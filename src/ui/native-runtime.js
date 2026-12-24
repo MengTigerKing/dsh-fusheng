@@ -52,9 +52,10 @@ function queueAudio(active, source, samples) {
   source.connect(output);
   source.start(start);
   active.nextStartTime = end;
+  return start;
 }
 
-export function initNativeOverlay({ api, applyState }) {
+export function initNativeOverlay({ api, applyState, captions }) {
   let capture = null;
   let captureToken = 0;
   let yieldWhenQuiet = false;
@@ -66,6 +67,7 @@ export function initNativeOverlay({ api, applyState }) {
     const active = capture;
     capture = null;
     if (!active) return;
+    clearTimeout(active.watchdog);
     try { active.processor.disconnect(); } catch { /* already disconnected */ }
     try { active.source.disconnect(); } catch { /* already disconnected */ }
     try { active.sink.disconnect(); } catch { /* already disconnected */ }
@@ -77,6 +79,26 @@ export function initNativeOverlay({ api, applyState }) {
   function cancelCapture() {
     captureToken += 1;
     stopCaptureResources();
+  }
+
+  // During command capture the dedicated wake graph is stopped. A suspended
+  // device must not leave the host in listening forever with no audio.
+  function monitorCapture(state) {
+    const failed = () => {
+      if (capture !== state) return;
+      cancelCapture();
+      api.sendCaptureError({ code: 'CAPTURE_DEVICE_LOST', message: '麦克风已断开' });
+    };
+    for (const track of state.stream.getAudioTracks()) {
+      track.addEventListener('ended', failed, { once: true });
+    }
+    const check = () => {
+      if (capture !== state) return;
+      if (Date.now() - state.lastFrame >= 7000) return failed();
+      state.watchdog = setTimeout(check, 8000);
+    };
+    state.lastFrame = Date.now();
+    check();
   }
 
   async function startCapture(options = {}) {
@@ -118,12 +140,6 @@ export function initNativeOverlay({ api, applyState }) {
       source.connect(processor);
       processor.connect(sink);
       sink.connect(context.destination);
-      await context.resume();
-      if (token !== captureToken) {
-        for (const track of stream.getTracks()) track.stop();
-        await context.close();
-        return;
-      }
 
       const blockSamples = 1024;
       const silenceMs = Number.isFinite(options.silenceMs) ? options.silenceMs : 800;
@@ -150,9 +166,13 @@ export function initNativeOverlay({ api, applyState }) {
         get totalSamples() { return totalSamples; },
       };
       capture = state;
+      monitorCapture(state);
+      await context.resume();
+      if (capture !== state) return;
 
       processor.onaudioprocess = (event) => {
         if (capture !== state) return;
+        state.lastFrame = Date.now();
         const input = event.inputBuffer;
         const frameCount = Math.min(blockSamples, input.length);
         const channels = Math.max(1, input.numberOfChannels);
@@ -196,11 +216,13 @@ export function initNativeOverlay({ api, applyState }) {
         }
       };
     } catch (error) {
-      for (const track of stream.getTracks()) track.stop();
-      try { await context?.close(); } catch { /* best effort */ }
-      if (token === captureToken) {
-        api.sendCaptureError({ code: 'CAPTURE_SETUP_FAILED', message: error?.message ?? String(error) });
+      if (token !== captureToken) return;
+      if (capture) stopCaptureResources();
+      else {
+        for (const track of stream.getTracks()) track.stop();
+        context?.close().catch(() => {});
       }
+      api.sendCaptureError({ code: 'CAPTURE_SETUP_FAILED', message: error?.message ?? String(error) });
     }
   }
 
@@ -271,7 +293,7 @@ export function initNativeOverlay({ api, applyState }) {
       });
     } catch (error) {
       if (token === wakeToken) {
-        api.sendCaptureError({ code: error?.name === 'NotAllowedError' ? 'KWS_PERMISSION_DENIED' : 'KWS_MICROPHONE_ERROR',
+        api.sendCaptureError({ code: ['NotAllowedError', 'SecurityError'].includes(error?.name) ? 'KWS_PERMISSION_DENIED' : 'KWS_MICROPHONE_ERROR',
           message: '无法打开唤醒麦克风' });
       }
       return;
@@ -292,12 +314,8 @@ export function initNativeOverlay({ api, applyState }) {
       source.connect(processor);
       processor.connect(sink);
       sink.connect(context.destination);
-      await context.resume();
-      if (token !== wakeToken) {
-        for (const track of stream.getTracks()) track.stop();
-        await context.close();
-        return;
-      }
+      // resume() may never settle if the system suspends the audio device.
+      // Keep the resources reachable by wake-stop during startup as well.
       const active = { token, stream, context, source, processor, sink };
       wakeListener = active;
       for (const track of stream.getAudioTracks()) {
@@ -307,6 +325,8 @@ export function initNativeOverlay({ api, applyState }) {
           api.sendCaptureError({ code: 'KWS_DEVICE_ENDED', message: '唤醒麦克风已断开' });
         }, { once: true });
       }
+      await context.resume();
+      if (wakeListener !== active) return;
       processor.onaudioprocess = (event) => {
         if (wakeListener !== active) return;
         try {
@@ -325,11 +345,13 @@ export function initNativeOverlay({ api, applyState }) {
         }
       };
     } catch (error) {
-      for (const track of stream.getTracks()) track.stop();
-      try { await context?.close(); } catch { /* best effort */ }
-      if (token === wakeToken) {
-        api.sendCaptureError({ code: 'KWS_SETUP_FAILED', message: error?.message ?? String(error) });
+      if (token !== wakeToken) return;
+      if (wakeListener) stopWakeListening();
+      else {
+        for (const track of stream.getTracks()) track.stop();
+        context?.close().catch(() => {});
       }
+      api.sendCaptureError({ code: 'KWS_SETUP_FAILED', message: error?.message ?? String(error) });
     }
   }
 
@@ -337,6 +359,7 @@ export function initNativeOverlay({ api, applyState }) {
     const active = playback;
     playback = null;
     if (!active) return;
+    captions?.stop();
     const { context, interruptGain } = active;
     if (!active.sources.size || context.state === 'closed') {
       context.close().catch(() => {});
@@ -359,6 +382,7 @@ export function initNativeOverlay({ api, applyState }) {
     if (playback !== active || active.notified) return;
     active.notified = true;
     playback = null;
+    captions?.stop();
     active.context.close().catch(() => {});
     api.sendAudioEnded(active.streamId, { gaps: active.gaps, maxGapMs: active.maxGapMs });
   }
@@ -410,6 +434,7 @@ export function initNativeOverlay({ api, applyState }) {
         };
       }
       const active = playback;
+      if (message.caption) active.pendingCaption = message.caption;
       if (active.pendingOddByte !== null) {
         const joined = new Uint8Array(1 + bytes.length);
         joined[0] = active.pendingOddByte;
@@ -431,7 +456,9 @@ export function initNativeOverlay({ api, applyState }) {
       }
       const source = active.context.createBufferSource();
       source.buffer = buffer;
-      queueAudio(active, source, sampleCount);
+      const start = queueAudio(active, source, sampleCount);
+      captions?.append(active.context, start, active.nextStartTime, active.pendingCaption);
+      active.pendingCaption = undefined;
       active.sources.add(source);
       active.lastSource = source;
       source.onended = () => {
@@ -448,6 +475,7 @@ export function initNativeOverlay({ api, applyState }) {
     const active = playback;
     if (!active || active.streamId !== String(message.streamId)) return;
     active.ended = true;
+    captions?.finish();
     finishPlaybackIfReady(active);
   }
 

@@ -15,21 +15,24 @@ function harness(t) {
   const ctx = new EventEmitter();
   const agents = new Map();
   const sent = [];
-  const llm = { resolveModelInfo: async () => ({ reasoning: { efforts: ['low', 'high', 'max'].map(id => ({ id })) } }) };
+  const llm = { resolveModelInfo: async () => ({ reasoning: { efforts: ['off', 'low', 'high', 'max'].map(id => ({ id })) } }) };
   const services = {
     agents, permissionPresets: { current: () => 'danger-full-access', set() {} },
     sessionController: {
       async create() {
         const session = { id: 's' + agents.size };
+        let guidance;
+        const systemPrompt = { section(section) { guidance = section; } };
         let selected = { provider: 'deepseek-official', model: 'test' };
         const emit = (type, data) => ctx.emit('session/event', session, { type, data });
         agents.set(session.id, {
-          session, ctx: { llm }, status: 'idle',
+          session, ctx: { llm, systemPrompt }, status: 'idle',
           model: { current: () => selected, select: value => { selected = value; } },
           followup(message) {
             const turn = sent.length + 1;
             sent.push({
               id: session.id, text: message.content[0].text, effort: selected.reasoningEffort,
+              guidance: guidance?.text(),
               finish(text) {
                 emit('assistant/message', { turn, message: { content: [{ type: 'text', text }] } });
                 emit('turn/end', { turn, reason: { kind: 'completed' } });
@@ -81,23 +84,47 @@ test('queued text and a handoff keep the effort selected when each message was s
   ]);
 });
 
+test('instant guidance follows queued messages, with no carryover to later turns or background prompts', async t => {
+  const h = harness(t);
+  h.select('off');
+  h.chat('第一条');
+  h.select('high');
+  h.chat('第二条');
+  h.select('off');
+  await tick();
+  assert.equal(h.sent[0].effort, 'off');
+  assert.match(h.sent[0].guidance, /先说结论|直接说结论/);
+  h.sent[0].finish('一');
+  await tick();
+  assert.equal(h.sent[1].effort, 'high');
+  assert.doesNotMatch(h.sent[1].guidance, /即时回复/);
+  h.sent[1].finish('二');
+  h.chat('后台整理资料');
+  await tick();
+  assert.equal(h.sent[2].effort, 'off');
+  assert.equal(h.sent[2].guidance, undefined);
+});
+
 test('a voice utterance keeps its original effort through asynchronous transcription with chat closed', async t => {
   const h = harness(t);
   Object.defineProperty(h.host, 'overlay', { value: {
     startCapture: () => true, stopAudio() {}, stopWake() {}, cancelCapture() {}, send() {},
   } });
   const asr = Promise.withResolvers();
-  h.host.speechToTextAdapter = () => ({ transcribe: () => asr.promise });
+  let warmed = 0;
+  h.host.speechToTextAdapter = () => ({ transcribe: () => asr.promise, warmup() { warmed++; } });
   h.host.emit('overlay-event', { type: 'chat-enabled', enabled: false });
-  h.select('max');
+  h.select('off');
   h.host.emit('overlay-action', 'start-listening');
+  assert.equal(warmed, 1);
   const wav = encodeWav16MonoPcm16(Float32Array.of(.1, -.1), 16000);
   h.host.emit('overlay-event', { type: 'utterance', audioBase64: Buffer.from(wav).toString('base64') });
   assert.equal(h.host.state, 'recognizing');
   h.select('low');
   asr.resolve('语音测试');
   await tick();
-  assert.equal(h.sent[0]?.effort, 'max');
+  assert.equal(h.sent[0]?.effort, 'off');
+  assert.match(h.sent[0].guidance, /即时回复/);
 });
 
 test('dismissal during model lookup neither submits nor cancels a different turn', async t => {

@@ -70,6 +70,14 @@ export class OfficialSpeechToTextAdapter {
     });
   }
 
+  // SenseVoice parks its worker while idle. Only restart a verified, cached
+  // recognizer. Preparing an unconfigured provider could start a download.
+  async warmup() {
+    if (this.providerId !== 'sensevoice-local' || typeof this.service.prepare !== 'function') return;
+    const status = this.status();
+    if (status.available && status.phase === 'standby') await this.service.prepare(this.providerId);
+  }
+
   /**
    * @param {Uint8Array} audio canonical in-memory recording (WAV bytes for the official provider)
    * @param {{signal?: AbortSignal}} [options]

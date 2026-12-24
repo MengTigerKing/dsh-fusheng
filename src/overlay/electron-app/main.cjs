@@ -11,8 +11,14 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, ipcMain, screen, session, safeStorage } = require('electron');
 const { createQwen } = require('./qwen.cjs');
+const { installCaptions } = require('./captions.cjs');
+const { sanitize } = require('../../shared/overlay-preferences.cjs');
+let preferences = {};
+try { preferences = sanitize(JSON.parse(process.env.DSH_VOICE_AGENT_PREFERENCES || '{}')); } catch { /* Defaults. */ }
+delete process.env.DSH_VOICE_AGENT_PREFERENCES;
 const { ZONOS_VOICES } = require('../../shared/zonos-voices.js');
 const { ZONOS_DEVICES } = require('../../shared/zonos-device.js');
+const { REASONING_EFFORTS } = require('../../shared/reasoning-effort.js');
 const { loadAvatarPreset } = require('./avatar-presets.cjs');
 const { speechSpeed } = require('../../adapters/speech-speed.cjs');
 
@@ -22,6 +28,7 @@ const VALID_STATES = new Set([
   'executing', 'speaking', 'interrupted', 'error', 'dismissed',
 ]);
 const HOST_MESSAGE_TYPES = new Set([
+  'preference-error',
   'wake-status',
   'state', 'phrase-settings', 'chat-message', 'chat-history', 'chat-notice', 'capture-start', 'capture-yield', 'capture-cancel', 'capture-finish', 'wake-start', 'wake-stop',
   'zonos-download-status',
@@ -123,7 +130,7 @@ function sanitizeClientMessage(value) {
     return typeof value.enabled === 'boolean' ? { type: value.type, enabled: value.enabled } : null;
   }
   if (value.type === 'reasoning-effort') {
-    return ['low', 'high', 'max'].includes(value.effort) ? { type: value.type, effort: value.effort } : null;
+    return REASONING_EFFORTS.includes(value.effort) ? { type: value.type, effort: value.effort } : null;
   }
   if (value.type === 'chat-history') return { type: 'chat-history' };
   if (value.type === 'chat-submit') {
@@ -205,6 +212,7 @@ function createWindow() {
   });
 
   installPermissionBoundary(win);
+  installCaptions(win, { position: preferences.position, savePosition: position => savePreferences({ position }) });
   win.setSkipTaskbar(true);
   win.setMenuBarVisibility(false);
   win.on('page-title-updated', (event) => { event.preventDefault(); });
@@ -284,7 +292,20 @@ function setOverlayExpanded(nextExpanded, nextPanel = '') {
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.setAppUserModelId('local.dsh-voice-agent.overlay');
 
+function savePreferences(value) {
+  const patch = sanitize(value);
+  if (!Object.keys(patch).length) return;
+  Object.assign(preferences, patch);
+  emit({ type: 'preferences', patch });
+}
+
 app.whenReady().then(() => {
+  ipcMain.on('voice-agent:preferences', (event, key, value) => {
+    if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame) return;
+    if (key === undefined) event.returnValue = preferences;
+    else if (typeof key === 'string' && key !== 'position') savePreferences({ [key]: value });
+  });
   const avatarDirectory = path.join(app.getPath('userData'), 'avatar-presets');
   ipcMain.handle('voice-agent:avatar-preset', (event, id, allowDownload) => {
     if (!win || win.isDestroyed() || event.sender !== win.webContents ||

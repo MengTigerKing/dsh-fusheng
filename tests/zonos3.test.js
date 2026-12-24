@@ -66,6 +66,57 @@ test('ZONOS3 streams unchanged PCM through SoX at 1x without replaying the final
   assert(Buffer.concat([head.value, await rest]).equals(wav(...first, ...second).subarray(44)));
 });
 
+test('ZONOS3 gives the short dismissal both syllables and keeps normal reply settings separate', needsSox, async t => {
+  const requests = [];
+  const syllable = Array(11025).fill(.25);
+  const end = Array(11025).fill(-.25);
+  const adapter = new Zonos3Adapter({ directory: presetDirectory(t), request: async (url, init) => {
+    if (url.endsWith('/models')) return models();
+    requests.push(JSON.parse(init.body).request);
+    return new Response(event(...syllable) + event(...end) + finish(...syllable, ...end));
+  } });
+  t.after(() => adapter.dispose());
+  const original = wav(...syllable, ...end).subarray(44);
+  const farewell = await collect(adapter.synthesize('再见', { cue: 'dismiss', speed: 1 }));
+  assert.deepEqual(farewell, original);
+  const faster = await collect(adapter.synthesize('再见', { cue: 'dismiss', speed: 1.5 }));
+  assert(Math.abs(faster.length - original.length / 1.5) < 8);
+  assert(faster.readInt16LE(faster.length - 256) < 0);
+  await collect(adapter.synthesize('再见'));
+  const [normal, fast, reply] = requests;
+  assert.equal(normal.text, '再见。');
+  assert.equal(normal.options.speaking_rate_bps, 9);
+  assert(Number.isInteger(normal.seed));
+  assert.deepEqual(fast, normal);
+  assert.equal(reply.text, '再见');
+  assert.equal(reply.options.speaking_rate_bps, 15);
+  assert.equal(reply.seed, undefined);
+});
+
+test('ZONOS3 preserves the wake tail without applying the farewell preset or changing normal speech', needsSox, async t => {
+  const requests = [];
+  const packet = Array(11025).fill(.25);
+  const tail = Array(8085).fill(-.25);
+  const adapter = new Zonos3Adapter({ directory: presetDirectory(t), request: async (url, init) => {
+    if (url.endsWith('/models')) return models();
+    requests.push(JSON.parse(init.body).request);
+    return new Response(event(...packet).repeat(3) + event(...tail) + finish(...packet, ...packet, ...packet, ...tail));
+  } });
+  t.after(() => adapter.dispose());
+  adapter.voice = 'dec24_4';
+  const wake = await collect(adapter.synthesize('我在呢', { cue: 'wake', speed: 1 }));
+  assert.deepEqual(wake, wav(...packet, ...packet, ...packet, ...tail).subarray(44));
+  const fast = await collect(adapter.synthesize('我在呢', { cue: 'wake', speed: 1.2 }));
+  assert(Math.abs(fast.length - wake.length / 1.2) < 8);
+  assert(fast.readInt16LE(fast.length - 256) < 0);
+  await collect(adapter.synthesize('再见', { cue: 'dismiss' }));
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(requests[0].text, '我在呢。');
+  assert.notEqual(requests[0].seed, requests[2].seed);
+  assert.equal(requests[0].options.speaker_embedding_file, requests[2].options.speaker_embedding_file);
+  assert.equal(requests[0].options.speaking_rate_bps, 10);
+});
+
 test('ZONOS3 never plays unprocessed audio when SoX is missing, even at 1x', async t => {
   const directory = presetDirectory(t);
   const { spawn } = childProcess;
@@ -103,13 +154,29 @@ test('ZONOS3 offline requests use the selected registered preset', needsSox, asy
   assert.equal(requests.length, ZONOS_VOICES.length);
 });
 
-test('missing and unregistered ZONOS3 voices never trigger unconditioned speech', async t => {
+test('a standalone service can select bundled presets missing from its old voice folder', needsSox, async t => {
+  const directory = presetDirectory(t);
+  const requested = [];
+  const adapter = new Zonos3Adapter({ directory, request: async (url, init) => {
+    if (url.endsWith('/models')) return models('offline');
+    requested.push(JSON.parse(init.body).options.speaker_embedding_file);
+    return new Response(wav(.2, .2));
+  } });
+  t.after(() => adapter.dispose());
+  for (const id of ZONOS_VOICES) fs.unlinkSync(path.join(directory, id + '.npy'));
+  for (const id of ZONOS_VOICES) {
+    adapter.voice = id;
+    assert.equal((await adapter.check()).available, true);
+    await collect(adapter.synthesize('你好'));
+    assert.equal(requested.at(-1), path.resolve(import.meta.dirname, '../src/voice/zonos3/voices', id + '.npy'));
+  }
+});
+
+test('unregistered ZONOS3 voices never trigger unconditioned speech', async t => {
   const directory = presetDirectory(t);
   const adapter = new Zonos3Adapter({ directory, request: () => assert.fail('unexpected request') });
   fs.writeFileSync(path.join(directory, 'custom.npy'), embedding());
-  fs.writeFileSync(path.join(directory, ZONOS_VOICES[0] + '.wav'), wav(.5));
-  fs.unlinkSync(path.join(directory, ZONOS_VOICES[0] + '.npy'));
-  for (const id of ['', 'custom', '../voice', ZONOS_VOICES[0]]) {
+  for (const id of ['', 'custom', '../voice']) {
     adapter.voice = id;
     assert.equal((await adapter.check()).code, 'ZONOS3_VOICE');
     await assert.rejects(collect(adapter.synthesize('你好')), { code: 'ZONOS3_VOICE' });
@@ -177,7 +244,9 @@ test('ZONOS3 keeps a short reply together and breaks longer replies at sentence 
   assert.deepEqual(submitted, [short]);
   submitted.length = 0;
   const long = ('甲'.repeat(114) + '。' + '乙'.repeat(115) + '！').repeat(2);
-  await collect(adapter.synthesize(long));
+  const captions = [];
+  await collect(adapter.synthesize(long, { onSegment: part => captions.push(part) }));
+  assert.deepEqual(captions, submitted);
   assert.equal(submitted.join(''), long);
   assert(submitted.length > 1);
   assert(submitted.every(part => /[。！]$/u.test(part) && [...part].length <= 180));

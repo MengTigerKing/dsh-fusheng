@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AdapterError } from './errors.js';
+import { REASONING_EFFORTS } from '../shared/reasoning-effort.js';
 
 /**
  * Narrow bridge from a final voice command to a new plugin-owned DSH Session.
@@ -64,7 +65,7 @@ export class DshAgentBridge {
    * @param {string} sessionId
    * @param {string} text
    * @param {{delivery?: 'followup' | 'steer', messageId?: string,
-   *   reasoningEffort?: 'low' | 'high' | 'max', isCurrent?: () => boolean,
+   *   reasoningEffort?: 'off' | 'low' | 'high' | 'max', isCurrent?: () => boolean,
    *   onSubmitting?: () => void, onEffortFallback?: (info: object) => void}} [options]
    * @returns {string | undefined | Promise<string | undefined>} Message id, or
    *   undefined when cancelled. Model capability lookup is asynchronous.
@@ -81,8 +82,8 @@ export class DshAgentBridge {
       throw new AdapterError('INVALID_INPUT', "delivery 只能是 'followup' 或 'steer'。");
     }
     const requested = options.reasoningEffort;
-    if (requested !== undefined && !['low', 'high', 'max'].includes(requested)) {
-      throw new AdapterError('INVALID_INPUT', '推理强度只能是 low、high 或 max。');
+    if (requested !== undefined && !REASONING_EFFORTS.includes(requested)) {
+      throw new AdapterError('INVALID_INPUT', '推理强度只能是 off、low、high 或 max。');
     }
 
     const agent = this.agents.get(sessionId);
@@ -124,16 +125,18 @@ export class DshAgentBridge {
       options.onEffortFallback?.({ requested, effective: current?.reasoningEffort });
       return send();
     }
-    let supported = false;
+    let selected;
     try {
       const llm = agent.ctx?.get?.('llm') ?? agent.ctx?.llm;
       if (typeof llm?.resolveModelInfo === 'function') {
         const info = await llm.resolveModelInfo(current.provider, current.model);
         reasoning = info?.reasoning;
-        supported = reasoning?.efforts?.some(({ id }) => id === requested);
+        const supports = value => reasoning?.efforts?.some(({ id }) => id === value);
+        if (supports(requested)) selected = requested;
+        else if (requested === 'off' && supports('low')) selected = 'low';
       } else {
-        // Older agents may expose only the model selection API.
-        supported = true;
+        // Older agents only know the original three levels.
+        selected = requested === 'off' ? 'low' : requested;
       }
     } catch {
       // Preserve the existing choice if the capability lookup fails.
@@ -143,9 +146,10 @@ export class DshAgentBridge {
     // Selections are durable for future steps in this Session. Do not replace
     // a model the user switched to during lookup or modify an active turn.
     const sameRoute = latest?.provider === current.provider && latest?.model === current.model;
-    if (supported && sameRoute && agent.status !== 'running') {
+    if (selected && sameRoute && agent.status !== 'running') {
       // sessionController.selectModel also persists a global default.
-      if (requested !== latest.reasoningEffort) agent.model.select({ ...latest, reasoningEffort: requested });
+      if (selected !== latest.reasoningEffort) agent.model.select({ ...latest, reasoningEffort: selected });
+      if (selected !== requested) options.onEffortFallback?.({ requested, effective: selected });
     } else {
       const effective = latest?.reasoningEffort ?? (sameRoute ? reasoning?.defaultEffort : undefined);
       if (effective !== requested) options.onEffortFallback?.({ requested, effective });

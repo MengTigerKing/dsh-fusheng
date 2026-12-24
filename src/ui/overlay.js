@@ -10,6 +10,7 @@ import { initPhraseEditor } from './phrase-editor.js';
 import { initChat } from './chat.js';
 import { initSettings } from './settings.js';
 import { initNativeOverlay } from './native-runtime.js';
+import { createCaptions } from './captions.js';
 
 const bar = document.querySelector('#voiceBar');
 const stage = document.querySelector('#previewStage');
@@ -42,7 +43,8 @@ if (nativeMode) {
 }
 let expanded = !nativeMode;
 let layoutRevision = 0;
-initSettings(nativeMode ? nativeApi : null, { bar, avatarFrame, avatarImage, avatarPicker });
+const captions = createCaptions(nativeMode ? nativeApi : null);
+initSettings(nativeMode ? nativeApi : null, { bar, avatarFrame, avatarImage, avatarPicker, captions });
 const chat = initChat(nativeMode ? nativeApi : null, (name) => {
   bar.dataset.panel = name;
   if (nativeMode) nativeApi.setExpanded(true, name);
@@ -123,11 +125,11 @@ function setState(next, detail) {
     ? detail.trim().slice(0, 180)
     : null;
   bar.dataset.state = next;
-  const wakeWarning = (next === 'idle' || next === 'dismissed') && wakeProblem;
+  const wakeWarning = ['idle', 'dismissed', 'interrupted'].includes(next) && wakeProblem;
   stateLabel.textContent = wakeWarning ? '唤醒暂停' : presentation.label;
-  chat.setStatus(presentation.label);
+  chat.setStatus(stateLabel.textContent);
   stateHint.textContent = safeDetail ?? (wakeWarning || phraseHint(next)) ?? presentation.hint;
-  bar.setAttribute('aria-label', `浮声 · DSH Voice Agent，${presentation.label}。${stateHint.textContent}`);
+  bar.setAttribute('aria-label', `浮声 · DSH Voice Agent，${stateLabel.textContent}。${stateHint.textContent}`);
   stateHint.title = stateHint.textContent;
   updateAvatarLabel();
 
@@ -257,7 +259,7 @@ if (nativeMode) {
   dismissButton.addEventListener('click', () => nativeApi.sendAction('dismiss'));
 
   dragHandle.removeAttribute('tabindex');
-  initNativeOverlay({ api: nativeApi, applyState: setState });
+  initNativeOverlay({ api: nativeApi, applyState: setState, captions });
   nativeApi.getState().then((info) => {
     if (layoutRevision === 0 && typeof info?.expanded === 'boolean' && info.expanded !== expanded) {
       setExpanded(info.expanded, { notify: false });
