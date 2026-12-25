@@ -226,7 +226,7 @@ export class VoiceAgentRuntime {
 
   async start() {
     const started = await this.#host.startOverlay();
-    if (!this.#disposed) void this.#prepareTaskWorkspace();
+    if (started && !this.#disposed) void this.#prepareTaskWorkspace();
     return started;
   }
 

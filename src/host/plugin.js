@@ -20,6 +20,8 @@ export function apply(ctx, options = {}) {
   if (options.startOverlay !== false && host.config.overlay.enabled && host.config.overlay.autoStart) {
     // Deliberately do not await: plugin loading must not depend on the window
     // starting; failures are recorded and surfaced as a local diagnostic.
-    void runtime.start();
+    void runtime.start().catch(error => {
+      if (!host.disposed) host.log.write('overlay-start-failed', { code: error?.code ?? 'OVERLAY_START_FAILED' });
+    });
   }
 }

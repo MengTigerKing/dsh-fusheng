@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,29 +11,7 @@ import preferencesModule from '../shared/overlay-preferences.cjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const OVERLAY_APP_DIR = path.resolve(HERE, '..', 'overlay', 'electron-app');
 
-/**
- * Resolve the generic Electron binary from this project's own npm dependency.
- * `DSH_VOICE_AGENT_ELECTRON` is an explicit development-only override.
- */
-export function resolveElectronExecutable({ override } = {}) {
-  const configured = override ?? process.env.DSH_VOICE_AGENT_ELECTRON;
-  let candidate = configured;
-  if (candidate === undefined || candidate === '') {
-    try {
-      candidate = createRequire(import.meta.url)('electron');
-    } catch (cause) {
-      throw new AdapterError(
-        'OVERLAY_RUNTIME_MISSING',
-        '未找到独立 Electron 运行时。请在项目目录运行 npm install（本工程已声明 electron 依赖）。',
-        { cause },
-      );
-    }
-  }
-  if (typeof candidate !== 'string' || candidate.length === 0 || !existsSync(candidate)) {
-    throw new AdapterError('OVERLAY_RUNTIME_MISSING', `Electron 可执行文件不存在：${String(candidate)}`);
-  }
-  return candidate;
-}
+export { resolveElectronExecutable } from './electron-runtime.js';
 
 const CHILD_ENV_ALLOWLIST = new Set([
   'PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'OS', 'PROCESSOR_ARCHITECTURE',

@@ -30,20 +30,17 @@
    https://raw.githubusercontent.com/MengTigerKing/dsh-fusheng/main/index.json
    ```
 
-以上两种方式包含 0.1.5 的同版本更新。如已安装旧版 0.1.5，请用上面的 Git 地址重新安装，以获得七种音色、即时回复和可拖动字幕。
+以上两种方式包含 0.1.5 的同版本更新。如已安装旧版 0.1.5，请用上面的 Git 地址重新安装，以获得 Electron 国内镜像和自动重试、七种音色、即时回复和可拖动字幕。
 
 如需早期打包版本，可以从 [Releases](https://github.com/MengTigerKing/dsh-fusheng/releases/latest) 下载 `.tgz`，在“添加插件”中输入这个文件的完整路径。首次安装需要联网获取依赖和 Electron 运行时。Git 安装方式还需要本机可使用 Git。已经安装同名本地开发版的用户可以继续使用原来的安装。
 
-## 首次启动没有出现悬浮窗时
+## 首次启动与下载重试
 
-首次启动需要下载 Electron 44 运行时。如果 GitHub 下载不通，可在完全退出 DSH 后，在 PowerShell 中运行以下命令。示例使用 npm 中国镜像并沿用 Electron 包内的校验值。两个环境变量只在当前 PowerShell 会话生效。
+浮声首次启动时会在独立进程中下载 Electron 44，使用 Electron 包内的校验值验证下载。默认先用国内 npmmirror 镜像，失败后等待 1 秒重试，再失败则等待 3 秒改用 GitHub 官方源。每次最多等待 3 分钟。已有完整运行时会直接启动。
 
-```powershell
-$env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
-$env:ELECTRON_CUSTOM_DIR = 'v{{ version }}'
-```
+如果三次都失败，本次只停止启动悬浮窗。你可以继续使用 DSH，网络恢复后在“插件”中停用再启用浮声即可重试。可在 DSH 数据目录下的 `dsh-voice-agent/runtime.log` 查看 `electron-download-failed` 和 `overlay-start-failed` 记录。
 
-在同一个窗口里用 `& '你的安装目录\DeepSeek Harness.exe'` 启动 DSH。请替换为电脑上实际的程序路径。等下载完成后，重新启用浮声。
+已配置 `ELECTRON_MIRROR` 时，首次尝试使用指定镜像和可选的 `ELECTRON_CUSTOM_DIR`，后两次依次使用 npmmirror 和官方源。
 
 ## 使用
 

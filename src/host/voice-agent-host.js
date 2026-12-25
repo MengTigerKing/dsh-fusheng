@@ -35,6 +35,8 @@ export class VoiceAgentHost extends EventEmitter {
   #disposed = false;
   #overlay = null;
   #overlayStarting = null;
+  #overlayAbort = new AbortController();
+  #resolveRuntime;
   #stateUnsubscribe = null;
   #wakeWordAvailable = false;
   #localTts = null;
@@ -43,12 +45,13 @@ export class VoiceAgentHost extends EventEmitter {
   #ttsDirectory;
   #qwenTts = new QwenTextToSpeechAdapter(() => this.overlay);
 
-  constructor(ctx, { config, downloadWorkerFactory, prepareModels = false } = {}) {
+  constructor(ctx, { config, downloadWorkerFactory, prepareModels = false, resolveRuntime = resolveElectronExecutable } = {}) {
     super();
     if (!ctx || typeof ctx.get !== 'function') {
       throw new AdapterError('INVALID_HOST', 'VoiceAgentHost 需要带 get() 的 DSH Cordis 上下文。');
     }
     this.#ctx = ctx;
+    this.#resolveRuntime = resolveRuntime;
     const settings = createConfig(config);
     const models = modelDirectories({ profile: path.dirname(settings.agent.stateFile), prepare: prepareModels });
     this.#ttsDirectory = models.tts;
@@ -147,11 +150,33 @@ export class VoiceAgentHost extends EventEmitter {
       this.log.write('overlay-disabled');
       return false;
     }
-    if (this.#overlay?.running) return true;
     if (this.#overlayStarting) return this.#overlayStarting;
+    if (this.#overlay?.running) return true;
 
+    this.#overlayStarting = this.#launchOverlay().catch(error => {
+      if (this.#disposed) return false;
+      const overlay = this.#overlay;
+      this.#overlay = null;
+      this.#stateUnsubscribe?.();
+      this.#stateUnsubscribe = null;
+      const code = error?.code ?? 'OVERLAY_START_FAILED';
+      const message = String(error?.message ?? error).slice(0, 500);
+      this.log.write('overlay-start-failed', { code, message, stderr: overlay?.lastStderr?.slice(-1500) });
+      if (overlay) {
+        overlay.removeAllListeners();
+        void overlay.stop().catch(() => {});
+      }
+      this.emit('overlay-error', { code, message });
+      return false;
+    }).finally(() => { this.#overlayStarting = null; });
+    return this.#overlayStarting;
+  }
+
+  async #launchOverlay() {
+    const electronPath = await this.#resolveRuntime({ signal: this.#overlayAbort.signal, log: this.log });
+    if (this.#disposed) return false;
     const overlay = new OverlayManager({
-      electronPath: resolveElectronExecutable(),
+      electronPath,
       userDataDirectory: this.config.overlay.userDataDirectory,
       // This host environment cannot start Chromium's sandbox helper
       // (0x80000003 before JS). The overlay only loads local UI files with
@@ -190,28 +215,15 @@ export class VoiceAgentHost extends EventEmitter {
       this.emit('state-change', change);
     });
 
-    const starting = overlay.start().then(() => true).catch((error) => {
-      this.log.write('overlay-start-failed', {
-        code: error?.code ?? 'UNKNOWN',
-        message: String(error?.message ?? error).slice(0, 500),
-        stderr: overlay.lastStderr.slice(-1500),
-      });
-      if (this.#overlay === overlay) {
-        this.#overlay = null;
-        this.#stateUnsubscribe?.();
-        this.#stateUnsubscribe = null;
-      }
-      this.emit('overlay-error', { code: error?.code ?? 'OVERLAY_START_FAILED', message: error?.message ?? String(error) });
-      return false;
-    }).finally(() => { this.#overlayStarting = null; });
-    this.#overlayStarting = starting;
-    return starting;
+    await overlay.start();
+    return !this.#disposed;
   }
 
   /** Clear subscriptions and stop the overlay child without throwing on shutdown. */
   dispose() {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#overlayAbort.abort();
     this.ttsDownload.dispose();
     this.zonosDownload.dispose();
     this.#zonos3?.dispose();
