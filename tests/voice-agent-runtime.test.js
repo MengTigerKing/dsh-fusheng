@@ -948,6 +948,31 @@ function reply(h, text, turn = h.calls.followups.length) {
   h.ctx.emit('session/event', session, { type: 'turn/end', data: { turn, reason: { kind: 'completed' } } });
 }
 
+test('official preview uses the configured DSH voice and stops without starting a conversation', async t => {
+  const { host, calls, ttsBytes } = makeHarness(t);
+  const send = (type, data) => host.emit('overlay-event', { type, ...data });
+  send('tts-provider', { provider: 'official' });
+  assert.equal(calls.chat.findLast(m => m.type === 'tts-status')?.available, true);
+  send('tts-preview');
+  await until(() => calls.audioEnds.length === 1);
+  assert.equal(calls.tts[0].voice, 'stella');
+  assert.deepEqual(calls.audio.map(a => a.bytes), ttsBytes);
+  assert.equal(calls.audio[0].sampleRate, 24000);
+  const active = () => calls.chat.findLast(m => m.type === 'tts-preview-status')?.active;
+  assert.equal(active(), true);
+  send('tts-preview', { stop: true });
+  assert.equal(active(), false);
+  assert.ok(calls.stops > 0);
+  send('tts-preview');
+  await until(() => calls.audioEnds.length === 2);
+  send('audio-ended', { streamId: calls.audioEnds[0] });
+  assert.equal(active(), true);
+  send('audio-ended', { streamId: calls.audioEnds[1] });
+  assert.equal(active(), false);
+  assert.equal(calls.creates.length, 0);
+  assert.equal(calls.captures.length, 0);
+});
+
 test('a local voice choice never sends text to official TTS and switching cancels active playback', async t => {
   const h = makeHarness(t);
   const original = h.host.textToSpeechAdapter.bind(h.host);

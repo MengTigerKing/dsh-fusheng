@@ -9,7 +9,7 @@
 const net = require('node:net');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { app, BrowserWindow, ipcMain, screen, session, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, safeStorage, shell } = require('electron');
 const { createQwen } = require('./qwen.cjs');
 const { installCaptions } = require('./captions.cjs');
 const { sanitize } = require('../../shared/overlay-preferences.cjs');
@@ -216,7 +216,12 @@ function createWindow() {
   win.setSkipTaskbar(true);
   win.setMenuBarVisibility(false);
   win.on('page-title-updated', (event) => { event.preventDefault(); });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === 'https://bailian.console.aliyun.com/cn-beijing/model/settings/api-key') {
+      void shell.openExternal(url).catch(() => emit({ type: 'debug', event: 'bailian-open-failed' }));
+    }
+    return { action: 'deny' };
+  });
   win.webContents.on('render-process-gone', (_event, details) => {
     emit({ type: 'fatal', message: `overlay renderer gone: ${details.reason}` });
   });

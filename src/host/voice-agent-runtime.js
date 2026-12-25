@@ -816,7 +816,7 @@ export class VoiceAgentRuntime {
 
   async #previewVoice(stop) {
     if (this.#ttsStreamId?.startsWith('preview-')) this.#finishPlayback();
-    if (stop || !['qwen', 'local', 'zonos3'].includes(this.#ttsProvider)) return;
+    if (stop) return;
     if (this.#ttsStreamId || ![VoiceState.IDLE, VoiceState.DISMISSED].includes(this.#host.state)) {
       return this.#previewStatus(false, 'BUSY');
     }
@@ -828,7 +828,7 @@ export class VoiceAgentRuntime {
     try {
       const adapter = this.#host.textToSpeechAdapter(this.#ttsProvider);
       const { available, sampleRate, code } = adapter.status();
-      if (!available) throw Object.assign(new Error(), { code });
+      if (!available || !Number.isFinite(sampleRate)) throw Object.assign(new Error(), { code });
       let bytes = 0;
       for await (const { pcm, caption } of this.#synthesize(adapter, '你好，我是你的语音助手。今天想聊点什么？', abort.signal)) {
         if (abort.signal.aborted) return;

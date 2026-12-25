@@ -881,6 +881,8 @@ body:not(.native-overlay) .preview-stage:has(.sheet:not([hidden])) { min-height:
 #ttsProvider input { height: 16px; width: 16px; margin: 0; accent-color: #1876c9; }
 #ttsProvider span { font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 7px; }
 #ttsProvider small { font-weight: 400; margin-top: 0; font-size: 12px; }
+#ttsProvider a { color: #125ea2; text-underline-offset: 3px; white-space: nowrap; }
+#ttsProvider a:hover { text-decoration-thickness: 2px; }
 .model-download:not([hidden]) { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .model-download small { margin: 0; }
 .model-download progress { flex: 1; min-width: 32px; height: 7px; accent-color: #227ed3; }

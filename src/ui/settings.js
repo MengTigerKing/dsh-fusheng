@@ -378,6 +378,7 @@ export function initSettings(api, elements) {
     if (value >= Number(speed.min) && value <= Number(speed.max)) speeds[id] = value;
   }
   const preview = document.querySelector('#ttsPreview');
+  let officialReady = false;
   let configured = false;
   let keyProblem = '';
   let testing = false;
@@ -417,6 +418,10 @@ export function initSettings(api, elements) {
     status.textContent = text;
     status.dataset.error = String(error);
   }
+  function officialHint() {
+    note(officialReady ? '官方朗读已就绪，使用云端服务时会发送待朗读的文字。'
+      : '官方朗读不可用，请检查 DSH 的朗读设置。', !officialReady);
+  }
   function qwenHint() {
     if (keyProblem) return note(keyProblem, true);
     note(configured ? '密钥已加密保存 · 试听和播报将发送文字至百炼并按量计费'
@@ -438,9 +443,9 @@ export function initSettings(api, elements) {
     zonosOptions.hidden = provider !== 'zonos3';
     zonosDownload.hidden = provider !== 'zonos3' || !zonosState || zonosState === 'ready';
     download.hidden = !modelState || modelState === 'ready' || (['qwen', 'zonos3'].includes(provider) && modelState !== 'downloading');
-    preview.hidden = provider === 'official';
     preview.textContent = testing ? '停止试听' : '试听';
-    const ready = provider === 'zonos3' ? zonosStatus?.available
+    const ready = provider === 'official' ? officialReady
+      : provider === 'zonos3' ? zonosStatus?.available
       : provider === 'qwen' ? configured && !input.value : modelState === 'ready';
     preview.disabled = !api || (!testing && (updating || !ready));
     saveKey.disabled = !api || updating || !input.value.trim();
@@ -533,6 +538,7 @@ export function initSettings(api, elements) {
   });
   for (const node of [panel, sheet]) onHidden.observe(node, { attributes: true, attributeFilter: ['hidden'] });
   function syncProvider() {
+    officialReady = false;
     zonosStatus = undefined;
     speed.value = speeds[provider];
     showSpeed();
@@ -612,6 +618,7 @@ export function initSettings(api, elements) {
       if (provider === 'qwen' && keyProblem && !configured) return qwenHint();
       if (message.code) note(errors[message.code] ?? '试听失败，请检查语音服务', true);
       else if (testing) note('正在试听…');
+      else if (provider === 'official') officialHint();
       else if (provider === 'zonos3') showZonosStatus();
       else if (provider === 'qwen') qwenHint();
       else if (provider === 'local') note('本地模型已就绪 · 中文 Baker / 英文 LJSpeech');
@@ -634,13 +641,13 @@ export function initSettings(api, elements) {
       else if (!testing) qwenHint();
       return;
     }
-    status.dataset.error = String(!message.available);
     if (provider === 'local') {
-      status.textContent = message.available ? '本地模型已就绪 · 中文 Baker / 英文 LJSpeech'
-        : '本地模型不可用，当前只显示文字。';
+      note(message.available ? '本地模型已就绪 · 中文 Baker / 英文 LJSpeech'
+        : '本地模型不可用，当前只显示文字。', !message.available);
     } else {
-      status.textContent = message.available ? '官方朗读已就绪，使用云端服务时会发送待朗读的文字。'
-        : '官方朗读不可用，请检查 DSH 的朗读设置。';
+      officialReady = message.available === true;
+      refreshOptions();
+      if (!testing) officialHint();
     }
   });
   for (const radio of providers) {
