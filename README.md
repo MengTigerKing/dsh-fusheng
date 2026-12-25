@@ -1,6 +1,8 @@
 # 浮声 · DSH Voice Agent
 
-Windows 上的 DeepSeek Harness 悬浮语音助手。单击鲸鱼展开，点击波纹用键盘聊天，按住头像拖动。右键头像可以上传自己的 GIF 或静态图片。大任务可以交给独立的 DSH 会话，前台继续聊天。
+浮声是 Windows 上的 DeepSeek Harness Desktop 悬浮语音助手。开启聆听后，说“你好大肥鱼”就能唤醒浮声。你可以说话或打字，打开桌面字幕查看回复。把耗时的任务交给独立的 DSH 会话后，仍能继续聊天。Windows x64 用户下载本地 ZONOS3 模型后，可从七种朗读音色中任选一种。
+
+单击鲸鱼展开，点击波纹用键盘聊天，按住头像拖动。右键头像可以上传自己的 GIF 或静态图片。
 
 **启用前请留意权限。** 插件为自己的语音会话和独立后台任务自动设置 DSH 完全权限（`danger-full-access`），包括从聊天框提交的指令。任务可以按 DSH 和系统授予的权限操作电脑、文件和网络。请只在受信任的设备和环境中使用。可在插件页停用浮声。
 
@@ -8,7 +10,15 @@ Windows 上的 DeepSeek Harness 悬浮语音助手。单击鲸鱼展开，点击
 
 适用于 Windows 上的 DeepSeek Harness Desktop，已针对 DSH 0.3.0-rc.4 适配。安装包名为 `dsh-voice-agent`。以下两种方式任选一种。
 
-1. 打开 **插件 → 添加插件**，在“包名或地址”中粘贴下方地址，核对来源后安装并启用。
+1. 打开 **插件 → 添加插件**，在“包名或地址”中粘贴以下任一地址，核对来源后安装并启用。
+
+   **Gitee（国内推荐）**
+
+   ```text
+   git+https://gitee.com/menghuwang/dsh-fusheng.git#main
+   ```
+
+   **GitHub**
 
    ```text
    git+https://github.com/MengTigerKing/dsh-fusheng.git#main
