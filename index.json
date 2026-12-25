@@ -34,11 +34,11 @@
       "versions": [
         {
           "version": "0.1.5",
-          "publishTimestamp": 1798180028,
+          "publishTimestamp": 1798180751,
           "source": {
             "type": "git",
             "url": "https://github.com/MengTigerKing/dsh-fusheng",
-            "commit": "20824406000aed4c3e857bbd9733866e7a2a907a"
+            "commit": "6f32c3c24905cbba31114d11daa8aff8c9f46f94"
           },
           "engines": {
             "dsh": "^0.3.0-rc.4"
