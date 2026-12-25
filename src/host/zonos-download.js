@@ -6,15 +6,19 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { hasZonosModel, ZONOS_MODEL_FILES } from '../shared/zonos-model.js';
 
-const base = 'https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/8843977b1f3340c2bd8d7082692809ad5189e33c/gguf/';
+const modelScope = 'https://modelscope.cn/models/Zyphra/ZONOS3-Mini/resolve/f2777cbb7080fccecd0dc9a926e690a4003f814e/gguf/';
+const huggingFace = 'https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/8843977b1f3340c2bd8d7082692809ad5189e33c/gguf/';
 const failure = code => Object.assign(new Error(code), { code });
 
 // Keep the user's HTTPS proxy local to this download instead of changing the host's global agent.
 async function requestFile(url, { signal, agent }) {
+  const allowed = url.hostname === 'modelscope.cn' ? /(^|\.)modelscope\.cn$/ : /(^|\.)(huggingface\.co|hf\.co)$/;
   for (let hop = 0; hop < 6; hop++) {
-    if (url.protocol !== 'https:' || !/(^|\.)(huggingface\.co|hf\.co)$/.test(url.hostname)) break;
+    if (url.protocol !== 'https:' || !allowed.test(url.hostname)) break;
     const response = await new Promise((resolve, reject) => {
-      get(url, { agent, signal }, resolve).once('error', reject);
+      // ModelScope's CDN rejects requests without a client identifier.
+      const headers = { 'User-Agent': 'dsh-voice-agent (ZONOS3 model downloader)' };
+      get(url, { agent, signal, headers }, resolve).once('error', reject);
     });
     if (response.statusCode === 200) return response;
     response.destroy();
@@ -24,12 +28,12 @@ async function requestFile(url, { signal, agent }) {
   throw failure('ZONOS3_DOWNLOAD');
 }
 
-async function receive(job, name, expected, target, progress) {
+async function receive(job, url, expected, destination, progress) {
   const timeout = new AbortController();
   const signal = AbortSignal.any([job.signal, timeout.signal]);
   const timer = setTimeout(() => timeout.abort(), 60000);
   try {
-    const stream = await job.request(new URL(name, base), { signal, agent: job.agent });
+    const stream = await job.request(url, { signal, agent: job.agent });
     const hash = createHash('sha256');
     let bytes = 0;
     await pipeline(stream, async function* (source) {
@@ -38,10 +42,10 @@ async function receive(job, name, expected, target, progress) {
         bytes += chunk.length;
         if (bytes > expected.bytes) throw failure('ZONOS3_DOWNLOAD_INTEGRITY');
         hash.update(chunk);
-        progress(chunk.length);
+        progress(bytes);
         yield chunk;
       }
-    }, createWriteStream(path.join(target, name), { flags: 'wx' }), { signal });
+    }, createWriteStream(destination, { flags: 'wx' }), { signal });
     if (bytes !== expected.bytes || hash.digest('hex') !== expected.sha256) {
       throw failure('ZONOS3_DOWNLOAD_INTEGRITY');
     }
@@ -64,11 +68,28 @@ async function install(directory, files, request, signal, progress) {
   signal.throwIfAborted();
   const temp = await mkdtemp(path.join(directory, '.zonos-download-'));
   const agent = new Agent({ proxyEnv: process.env, keepAlive: true });
+  const job = { agent, request, signal };
+  let verified = 0;
   let installed = false;
   try {
     for (const [name, file] of Object.entries(files)) {
       signal.throwIfAborted();
-      await receive({ agent, request, signal }, name, file, temp, progress);
+      const destination = path.join(temp, name);
+      const report = bytes => progress(verified + bytes);
+      try {
+        await receive(job, new URL(name, modelScope), file, destination, report);
+      } catch (error) {
+        signal.throwIfAborted();
+        // A different source cannot fix local write failures.
+        if (error.path === destination || ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EIO', 'EROFS', 'EEXIST'].includes(error.code)) {
+          throw error;
+        }
+        await rm(destination, { force: true, maxRetries: 3 });
+        signal.throwIfAborted();
+        report(0);
+        await receive(job, new URL(name, huggingFace), file, destination, report);
+      }
+      verified += file.bytes;
     }
     signal.throwIfAborted();
     await rename(temp, target);
@@ -128,10 +149,10 @@ export class ZonosDownload {
     let percent = 0;
     try {
       this.#notify(this.status());
-      await install(this.#directory, this.#files, this.#request, signal, delta => {
-        this.#bytes += delta;
+      await install(this.#directory, this.#files, this.#request, signal, bytes => {
+        this.#bytes = bytes;
         const next = Math.floor(100 * this.#bytes / this.#total);
-        if (next <= percent || next >= 100 || signal.aborted) return;
+        if (next === percent || next >= 100 || signal.aborted) return;
         percent = next;
         this.#notify(this.status());
       });
